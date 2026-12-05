@@ -201,12 +201,11 @@ export class UnitLabels {
       const x = Math.round(p.x), y = Math.round(p.y) - 6;
       const selected = unit.id === units.selected;
       const hovered = unit.id === units.hovered;
-      const showTitle = selected || hovered || !compact;
-      const scale = selected
-        ? maxScale
-        : compact
-          ? Math.min(0.76 * viewFactor, Math.max(0.54 * viewFactor, 2.1 * viewFactor / Math.max(stage.worldPerPixel, 1)))
-          : Math.min(maxScale, Math.max(0.58 * viewFactor, 1.95 * viewFactor / Math.max(stage.worldPerPixel, 1)));
+      // 悬停/选中不把单位弹出原堆叠或编组条，保证光标下排版零抖动且连点 ×N 可稳定轮选同格成员
+      const showTitle = selected || !compact;
+      const scale = compact
+        ? Math.min(0.76 * viewFactor, Math.max(0.54 * viewFactor, 2.1 * viewFactor / Math.max(stage.worldPerPixel, 1)))
+        : Math.min(maxScale, Math.max(0.58 * viewFactor, 1.95 * viewFactor / Math.max(stage.worldPerPixel, 1)));
       const cellW = Math.round(58 * scale);
       const cellH = Math.round(46 * scale);
       const textHalf = showTitle
@@ -223,11 +222,11 @@ export class UnitLabels {
       candidates.push({
         id: unit.id,
         item: { entity: unit, selected, hovered, scale, compact: !showTitle, visState, visDistance: vis?.distance ?? null, spotterName },
-        stackKey: selected || hovered ? null : (compact ? `${team}:${visTag}:${unit.unit}` : `${unit.player}:${visTag}:${unit.unit}`),
+        stackKey: compact ? `${team}:${visTag}:${unit.unit}` : `${unit.player}:${visTag}:${unit.unit}`,
         stackRadius,
-        groupKey: selected || hovered ? null : `${team}:${domain}:${visTag}`,
+        groupKey: `${team}:${domain}:${visTag}`,
         groupRadius: unit.air ? Math.round(groupRadius * 0.65) : groupRadius,
-        priority: selected ? 3 : hovered ? 2 : visState === "hidden" ? 0 : 1,
+        priority: selected ? 3 : visState === "hidden" ? 0 : 1,
         tieBreaker: unit.cost ?? 0,
         anchorX: x,
         anchorY: y,
@@ -498,10 +497,15 @@ export class UnitLabels {
     if (extraCount > 0) {
       drawCornerPill(`+${extraCount}`, -21, -8, "#8aa0b8", "#dce6f2");
     }
-    if (!inStrip && !compact) {
+    if (!inStrip && !compact && !selected) {
       title(members.length > 1 ? `${unit.name} ×${members.length}` : unit.name, -44, isHidden ? "#94a3b8" : "#fff");
     }
     if (selected) {
+      ctx.save();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.8;
+      ctx.strokeRect(-27, -43, 54, 42);
+      ctx.restore();
       const hp = state.health == null ? "血量未知" : `${Math.round(state.health * 10) / 10}/${state.maxHealth ?? "?"} HP`;
       const stress = level !== null ? ` · ${stressNames[level]}` : state.stressImmune ? " · 不受压制" : "";
       const cost = unit.cost == null ? "" : `${unit.cost} Pts · `;
@@ -512,9 +516,26 @@ export class UnitLabels {
           : visState === "spotted"
             ? ` · 已点亮${spotterName ? `(${spotterName}` : "("}${visDistance ? ` ${visDistance}m)` : ")"}`
             : "";
-      title(cost + hp + stress + spotTag, -58, visState === "hidden" ? "#94a3b8" : level ? stressColors[level] : "#dce8ec");
+      const cycleHint = members.length > 1 ? ` [${cell.memberIds.indexOf(unit.id) + 1}/${members.length}]` : "";
+      title(unit.name + cycleHint, -46, isHidden ? "#94a3b8" : "#fff");
+      title(cost + hp + stress + spotTag, -59, visState === "hidden" ? "#94a3b8" : level ? stressColors[level] : "#dce8ec");
     }
     ctx.restore();
     return !!level;
+  }
+
+  dispose() {
+    this.hide();
+    for (const c of this.tints.values()) { c.width = 0; c.height = 0; }
+    this.tints.clear();
+    if (this.exportCtx) {
+      this.exportCtx.canvas.width = 0;
+      this.exportCtx.canvas.height = 0;
+      this.exportCtx = undefined;
+    }
+    this.canvas.width = 0;
+    this.canvas.height = 0;
+    this.art.clear();
+    this.requested.clear();
   }
 }

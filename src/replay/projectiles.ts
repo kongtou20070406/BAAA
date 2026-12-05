@@ -45,7 +45,8 @@ export class ProjectileLayer {
   constructor(scene: Scene, light: LightUniforms, theme: ReplayTheme, capacity = 1024) {
     for (const kind of projectileModelKinds) {
       const material = projectileMaterial(light, theme, kind);
-      const mesh = new InstancedMesh(unitModel(kind).geometry, material.material, capacity);
+      // 必须 clone 几何体，避免销毁当前查看器时误释放 models.ts 模块级共享缓存
+      const mesh = new InstancedMesh(unitModel(kind).geometry.clone(), material.material, capacity);
       mesh.instanceMatrix.setUsage(DynamicDrawUsage);
       mesh.frustumCulled = false;
       mesh.renderOrder = 4;
@@ -89,5 +90,15 @@ export class ProjectileLayer {
 
   setTheme(theme: ReplayTheme) {
     for (const b of this.batches.values()) b.material.setTheme(theme);
+  }
+
+  dispose() {
+    for (const b of this.batches.values()) {
+      b.mesh.removeFromParent();
+      b.mesh.geometry.dispose();
+      b.mesh.dispose();
+      b.material.material.dispose();
+    }
+    this.batches.clear();
   }
 }

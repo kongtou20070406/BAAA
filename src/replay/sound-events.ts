@@ -6,8 +6,43 @@ export type SoundEvent = { at: number; cue: Cue; position: Point3 | null; unit: 
 type Position = (unit: SceneUnit, time: number, out: Point3) => boolean;
 const nuclearAmmo = new Set(bank.nuclear);
 
+/** 统一核弹弹药判定：供 3D 核爆视觉（playback.ts）与核爆音效（sound-events.ts）共同复用。 */
+export function isNuclearAmmo(id: number, ammo?: Pick<SceneAmmo, "name">): boolean {
+  return nuclearAmmo.has(id) || /\b(nuke|nuclear)\b/i.test(ammo?.name ?? "");
+}
+
+/**
+ * 统一核导弹实爆判定（避免 25–45m 空爆或高空拦截时音画分裂）：
+ * - 末段沿下降速度外推至贴地 45 wu 内视为触地/低空实爆；
+ * - 或在 [m.end - 0.6s, m.end + 0.8s] 窗口内 2D 水平 360 wu 内出现阵亡视为实爆；
+ * - 高空（> 45 wu AGL）贴目标被防空拦截且无阵亡时不触发核爆。
+ */
+export function isNuclearMissileDetonation(
+  scene: ReplayScene,
+  m: SceneMissile,
+  endRaw: Point3,
+  rawGroundY: number,
+  tempPos: Point3 = { x: 0, y: 0, z: 0 },
+): boolean {
+  let terminalY = endRaw.y;
+  const i = m.track.length - 4;
+  if (i >= 4 && m.track[i] > m.track[i - 4]) {
+    const dt = Math.min(0.25, Math.max(0, m.end - m.track[i]));
+    terminalY += Math.min(0, m.track[i + 2] - m.track[i - 2]) * dt / (m.track[i] - m.track[i - 4]);
+  }
+  if (terminalY < rawGroundY + 45) return true;
+  const deaths = scene.deaths;
+  for (let k = lowerBound(deaths, m.end - 0.6, d => d[0]); k < deaths.length && deaths[k][0] <= m.end + 0.8; k++) {
+    const u = scene.byId.get(deaths[k][2]);
+    if (u && sampleTrack(u.track, deaths[k][0], tempPos) && Math.hypot(tempPos.x - endRaw.x, tempPos.z - endRaw.z) < 360) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function blastCue(id: number, ammo?: SceneAmmo) {
-  if (nuclearAmmo.has(id) || /\b(nuke|nuclear)\b/i.test(ammo?.name ?? "")) return "nuclear";
+  if (isNuclearAmmo(id, ammo)) return "nuclear";
   return ammo?.kind === "bomb" ? "bomb" : null;
 }
 const weapons = {
@@ -57,22 +92,21 @@ export function soundEvents(scene: ReplayScene, position: Position, ground: (x: 
     const p = { ...end };
     const nearTarget = target && m.end >= target.born && m.end <= Math.min(target.death ?? Infinity, target.end ?? Infinity) + .55
       && position(target, m.end, p) && Math.hypot(p.x - end.x, p.y - end.y, p.z - end.z) < 36;
-    // Last recorded sample can precede removal. A descending terminal segment or
-    // nearby recorded deaths distinguish an impact from a missile disappearing aloft.
     const blast = blastCue(m.ammo, ammo);
-    let terminalY = end.y;
-    const i = m.track.length - 4;
-    if (blast && i >= 4 && m.track[i] > m.track[i-4]) {
-      const dt = Math.min(.25, Math.max(0, m.end - m.track[i]));
-      terminalY += Math.min(0, m.track[i+2] - m.track[i-2]) * dt / (m.track[i] - m.track[i-4]);
-    }
     const terrainY = ground(end.x, end.z);
-    const nearbyLoss = blast === "nuclear" && scene.deaths.some(([at, , id]) => {
-      const unit = scene.byId.get(id);
-      return Math.abs(at - m.end) <= .6 && unit && position(unit, at, p) && Math.hypot(p.x-end.x, p.y-end.y, p.z-end.z) < 320;
-    });
-    const landed = terminalY < terrainY + 25;
-    const cue = blast && (nearTarget || landed || nearbyLoss) ? blast : nearTarget ? "hit" : landed ? "ground" : "airburst";
+    let cue: Cue;
+    if (blast === "nuclear") {
+      cue = isNuclearMissileDetonation(scene, m, end, terrainY, p) ? "nuclear" : nearTarget ? "hit" : "airburst";
+    } else {
+      let terminalY = end.y;
+      const i = m.track.length - 4;
+      if (blast && i >= 4 && m.track[i] > m.track[i - 4]) {
+        const dt = Math.min(.25, Math.max(0, m.end - m.track[i]));
+        terminalY += Math.min(0, m.track[i + 2] - m.track[i - 2]) * dt / (m.track[i] - m.track[i - 4]);
+      }
+      const landed = terminalY < terrainY + 25;
+      cue = blast && (nearTarget || landed) ? blast : nearTarget ? "hit" : landed ? "ground" : "airburst";
+    }
     impact(m.end, end, nearTarget ? target.id : 0, cue, 1);
   }
   for (const shot of scene.shots) {

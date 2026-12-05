@@ -379,4 +379,16 @@ export class EffectLayer {
     (this.impacts.mesh.material as ShaderMaterial).uniforms.uColor.value.set(theme.impact);
     (this.flashes.material as ShaderMaterial).uniforms.uColor.value.set(theme.flash);
   }
+
+  dispose() {
+    for (const q of [this.pulses, this.impacts, this.marks, this.supplyBlasts, this.nuclearWaves, this.nuclearDomes]) {
+      q.mesh.removeFromParent();
+      q.mesh.geometry.dispose();
+      q.mesh.dispose();
+      (q.mesh.material as ShaderMaterial).dispose();
+    }
+    this.flashes.removeFromParent();
+    this.flashes.geometry.dispose();
+    (this.flashes.material as ShaderMaterial).dispose();
+  }
 }

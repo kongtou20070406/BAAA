@@ -43,11 +43,12 @@ export class ReplayListener {
 }
 
 const tracked = new Set(bank.tracked);
+const trackedFallbackModels = new Set(["tank", "reconTank", "ifv", "reconIfv", "artillery", "mortar", "shorad"]);
 export function movementCue(unit: SceneUnit): MovementCue | null {
   if (unit.model === "helicopter" || unit.model === "attackHeli" || unit.model === "heavyTransportHeli" || unit.model === "tiltrotor" || unit.model === "rotorDrone") {
     return "rotor";
   }
-  return tracked.has(unit.unit) ? "tracks" : null;
+  return tracked.has(unit.unit) || trackedFallbackModels.has(unit.model) ? "tracks" : null;
 }
 
 export function movementSpeed(unit: SceneUnit, at: number, pos: Point3, previous: Point3) {

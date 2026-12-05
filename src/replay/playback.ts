@@ -4,19 +4,17 @@
 
 import { Color, Vector3 } from "three";
 
-import bank from "../replay-soundbank/bank.json";
 import { FLASH_SECONDS, IMPACT_SECONDS, NUCLEAR_SECONDS, PULSE_SECONDS, type EffectLayer } from "./effects";
 import { projectileKinds, type ModelKind, type ProjectileKind } from "./models";
 import type { ObjectiveLayer, ZoneOwner } from "./objectives";
 import { projectileStyle, type ProjectileLayer } from "./projectiles";
 import { flightAt, heading, lastBreak, lowerBound, sampleTrack, shotFlight, unitPhase, type Flight, type Point3, type ReplayScene, type SceneMissile, type SceneUnit } from "./scene";
+import { isNuclearAmmo, isNuclearMissileDetonation } from "./sound-events";
 import type { ReplayTerrain } from "./terrain";
 import type { PlayerStyle, ReplayTheme } from "./theme";
 import { appendTrail, type TrailLayer } from "./trails";
 import { UnitType } from "./unit-kinds";
 import type { UnitLayer } from "./unit-layer";
-
-const nuclearAmmo = new Set<number>(bank.nuclear);
 
 export interface MatchLayers {
   units: UnitLayer;
@@ -88,24 +86,12 @@ export class MatchPlayback {
   }
 
   private isNuclear(id: number): boolean {
-    return nuclearAmmo.has(id) || /\b(nuke|nuclear)\b/i.test(this.scene.ammo.get(id)?.name ?? "");
+    return isNuclearAmmo(id, this.scene.ammo.get(id));
   }
 
-  /** 判断核弹头是真正引爆（贴地/末段俯冲或周边短时集群阵亡）而非高空被防空拦截。 */
+  /** 与 sound-events.ts 共享同一核爆实爆判据，杜绝音画割裂。 */
   private nuclearDetonated(m: SceneMissile, endRaw: Point3): boolean {
-    let terminalY = endRaw.y;
-    const i = m.track.length - 4;
-    if (i >= 4 && m.track[i] > m.track[i - 4]) {
-      const dt = Math.min(0.25, Math.max(0, m.end - m.track[i]));
-      terminalY += Math.min(0, m.track[i + 2] - m.track[i - 2]) * dt / (m.track[i] - m.track[i - 4]);
-    }
-    if (terminalY < this.layers.terrain.rawHeight(endRaw.x, endRaw.z) + 45) return true;
-    const deaths = this.scene.deaths;
-    for (let k = lowerBound(deaths, m.end - 0.6, d => d[0]); k < deaths.length && deaths[k][0] <= m.end + 0.8; k++) {
-      const u = this.scene.byId.get(deaths[k][2]);
-      if (u && sampleTrack(u.track, deaths[k][0], back) && Math.hypot(back.x - endRaw.x, back.z - endRaw.z) < 360) return true;
-    }
-    return false;
+    return isNuclearMissileDetonation(this.scene, m, endRaw, this.layers.terrain.rawHeight(endRaw.x, endRaw.z), back);
   }
 
   /** 战报使用队伍本身的颜色，独立查看器按观察者所在一方换算。 */

@@ -6,7 +6,7 @@ import "./viewer.css";
 import { ReplayAudio } from "./sound";
 import { soundEvents, type Cue } from "./sound-events";
 
-import { DataTexture, Mesh, RGBAFormat, SRGBColorSpace, Vector3, type Material } from "three";
+import { DataTexture, RGBAFormat, SRGBColorSpace, Vector3 } from "three";
 
 import { EffectLayer } from "./effects";
 import { findMap, loadMapIndex, loadReplayMap, matchZones, type MapEntry, type ReplayMap } from "./maps";
@@ -161,6 +161,58 @@ function switchOption(label: string, initial: boolean, onChange: (checked: boole
   return { row, input: box };
 }
 
+const PREFS_KEY = "baaa.replay.prefs";
+
+export interface ReplayPrefs {
+  themeId?: "briefing" | "satellite";
+  visionMode?: VisionMode;
+  showRadar?: boolean;
+  showSpotIndicators?: boolean;
+  projection?: Projection;
+  showGrid?: boolean;
+  showContours?: boolean;
+  shadowStrength?: number;
+  unitLabels?: boolean;
+  speed?: number;
+  volumePercent?: number;
+  lastNonZeroVolume?: number;
+}
+
+export function loadReplayPrefs(): ReplayPrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: ReplayPrefs = {};
+    if (parsed.themeId === "briefing" || parsed.themeId === "satellite") out.themeId = parsed.themeId;
+    if (parsed.visionMode === "off" || parsed.visionMode === "alpha" || parsed.visionMode === "bravo" || parsed.visionMode === "both") out.visionMode = parsed.visionMode;
+    if (typeof parsed.showRadar === "boolean") out.showRadar = parsed.showRadar;
+    if (typeof parsed.showSpotIndicators === "boolean") out.showSpotIndicators = parsed.showSpotIndicators;
+    if (parsed.projection === "orthographic" || parsed.projection === "perspective") out.projection = parsed.projection;
+    if (typeof parsed.showGrid === "boolean") out.showGrid = parsed.showGrid;
+    if (typeof parsed.showContours === "boolean") out.showContours = parsed.showContours;
+    if (typeof parsed.shadowStrength === "number" && Number.isFinite(parsed.shadowStrength)) out.shadowStrength = Math.max(0, Math.min(1, parsed.shadowStrength));
+    if (typeof parsed.unitLabels === "boolean") out.unitLabels = parsed.unitLabels;
+    if (typeof parsed.speed === "number" && SPEEDS.includes(parsed.speed)) out.speed = parsed.speed;
+    if (typeof parsed.volumePercent === "number" && parsed.volumePercent >= 0 && parsed.volumePercent <= 100) out.volumePercent = Math.round(parsed.volumePercent);
+    if (typeof parsed.lastNonZeroVolume === "number" && parsed.lastNonZeroVolume > 0 && parsed.lastNonZeroVolume <= 100) out.lastNonZeroVolume = Math.round(parsed.lastNonZeroVolume);
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveReplayPrefs(patch: Partial<ReplayPrefs>) {
+  try {
+    const next = { ...loadReplayPrefs(), ...patch };
+    localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+  } catch { /* 存储不可用时仅在本次生效 */ }
+}
+
+const SPEAKER_ON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6h2.8L9 3v10L5.3 10H2.5z" fill="currentColor" stroke="none"/><path d="M11.2 5.4a3.6 3.6 0 0 1 0 5.2M13 3.6a6 6 0 0 1 0 8.8"/></svg>';
+const SPEAKER_MUTE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6h2.8L9 3v10L5.3 10H2.5z" fill="currentColor" stroke="none"/><path d="M11 5.5 14.5 10.5M14.5 5.5 11 10.5"/></svg>';
+
 export class ReplayViewer {
   readonly root: HTMLDivElement;
   readonly stage: ReplayStage;
@@ -201,17 +253,23 @@ export class ReplayViewer {
   private resumeAfterTrails = false;
   private pointer: { x: number; y: number } | null = null;
   private touchPan = true;
+  private readonly themeButton = html("button", "", "简略");
   private readonly unitLabelsButton = html("button", "", "兵牌");
   private readonly projectionButton = html("button", "", "正交");
   private readonly visionButton = html("button", "", "视野");
   private themeSegments: { theme: ReplayTheme; button: HTMLButtonElement }[] = [];
+  private thermalBadge: HTMLElement | null = null;
   private projectionSegments: { value: Projection; button: HTMLButtonElement }[] = [];
   private visionSegments: { value: VisionMode; button: HTMLButtonElement }[] = [];
   private unitLabelsSub: HTMLElement | null = null;
   private captionsSub: HTMLElement | null = null;
   private visionSub: HTMLElement | null = null;
+  private radarInput: HTMLInputElement | null = null;
   private legacyRadarRow: HTMLElement | null = null;
   private radarTelemetryHint: HTMLElement | null = null;
+  private volumeSlider: HTMLInputElement | null = null;
+  private lastNonZeroVolume = 100;
+  private userPickedTheme = false;
   private shadowStrength = 1.0;
   private showGrid = true;
   private showContours = true;
@@ -232,7 +290,23 @@ export class ReplayViewer {
   };
 
   constructor(host: HTMLElement, private options: ViewerOptions) {
-    this.theme = options.theme ?? briefingTheme;
+    const prefs = loadReplayPrefs();
+    const initialTheme = options.theme?.id === "thermal"
+      ? options.theme
+      : prefs.themeId === "satellite"
+        ? satelliteTheme
+        : prefs.themeId === "briefing"
+          ? briefingTheme
+          : (options.theme ?? briefingTheme);
+    this.options.theme = initialTheme;
+    this.theme = initialTheme;
+    if (prefs.themeId && initialTheme.id === prefs.themeId) this.userPickedTheme = true;
+    if (prefs.speed !== undefined) this.speed = prefs.speed;
+    if (prefs.unitLabels !== undefined) this.layers.unitLabels = prefs.unitLabels;
+    if (prefs.shadowStrength !== undefined) this.shadowStrength = prefs.shadowStrength;
+    if (prefs.showGrid !== undefined) this.showGrid = prefs.showGrid;
+    if (prefs.showContours !== undefined) this.showContours = prefs.showContours;
+    if (prefs.lastNonZeroVolume !== undefined) this.lastNonZeroVolume = prefs.lastNonZeroVolume;
     this.labels = options.labels ?? playerLabels;
     this.root = html("div", "rv");
     const scene = html("div", "rv-scene");
@@ -323,7 +397,12 @@ export class ReplayViewer {
     this.zones = new ObjectiveLayer(this.stage.scene, this.theme);
     this.supplies = new SupplyLayer(this.stage.scene);
     this.vision = new VisionOverlay(this.stage.scene, this.theme);
+    if (prefs.showRadar !== undefined) this.vision.setShowRadar(prefs.showRadar);
+    if (prefs.showSpotIndicators !== undefined) this.vision.setShowSpotIndicators(prefs.showSpotIndicators);
+    if (prefs.visionMode !== undefined) this.vision.setMode(prefs.visionMode);
+    if (prefs.projection !== undefined) this.stage.setProjection(prefs.projection);
     this.mountOptions();
+    this.syncQuickToolStates();
 
     this.stage.onFrame = now => this.frame(now);
     this.stage.afterFrame = () => this.updateTransport();
@@ -339,9 +418,9 @@ export class ReplayViewer {
         this.pointer = null;
         if (this.units.hovered !== null) { this.units.hovered = null; this.stage.invalidate(); }
       },
-      onClick: (x, y, pointerType) => {
+      onClick: (x, y, pointerType, altKey) => {
         if (!this.match) return;
-        const id = this.pickEntity(x, y, pointerType === "touch" ? 24 : 10);
+        const id = this.pickEntity(x, y, pointerType === "touch" ? 24 : 10, !!altKey);
         if (id !== null && id !== this.units.selected) {
           void this.auditionSound("select");
         }
@@ -355,8 +434,7 @@ export class ReplayViewer {
 
     play.onclick = () => this.togglePlay();
     speed.onclick = () => {
-      this.speed = SPEEDS[(SPEEDS.indexOf(this.speed) + 1) % SPEEDS.length];
-      this.updateTransport();
+      this.setSpeed(SPEEDS[(SPEEDS.indexOf(this.speed) + 1) % SPEEDS.length]);
     };
     seek.oninput = () => this.seek(Number(seek.value));
     const keys = (e: KeyboardEvent) => {
@@ -367,12 +445,39 @@ export class ReplayViewer {
         return;
       }
       if (this.closeExport || this.trailContainer || !this.match || e.altKey || e.ctrlKey || e.metaKey) return;
-      const target = e.target as HTMLElement;
-      if (target.closest("input:not(.rv-seek),select,textarea,[contenteditable]")) return;
-      if (options.globalKeys ? target.closest("button") : !this.root.contains(target)) return;
-      if (target.closest("button") && e.code === "Space") return;
-      if (e.code === "Space") { e.preventDefault(); this.togglePlay(); }
-      if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); this.seek(this.t + (e.key === "ArrowRight" ? 5 : -5)); }
+      if (!this.root.getClientRects().length) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest("input:not(.rv-seek),select,textarea,[contenteditable]")) return;
+      if (options.globalKeys ? target?.closest("button") : (!target || !this.root.contains(target))) return;
+      if (target?.closest("button") && e.code === "Space") return;
+      if (e.code === "Space") { e.preventDefault(); this.togglePlay(); return; }
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        const step = e.shiftKey ? 1 : 5;
+        this.seek(this.t + (e.key === "ArrowRight" ? step : -step));
+        return;
+      }
+      if (e.key === "," || e.key === ".") {
+        e.preventDefault();
+        this.seek(this.t + (e.key === "." ? 1 : -1));
+        return;
+      }
+      if (e.key === "[" || e.key === "]") {
+        e.preventDefault();
+        const idx = SPEEDS.indexOf(this.speed);
+        const next = e.key === "]" ? Math.min(SPEEDS.length - 1, idx + 1) : Math.max(0, idx - 1);
+        this.setSpeed(SPEEDS[next]);
+        return;
+      }
+      if (e.repeat) return;
+      const k = e.key.toLowerCase();
+      if (k === "t") { e.preventDefault(); this.toggleBriefingTheme(); }
+      else if (k === "v") { e.preventDefault(); this.cycleVisionOverlay(); }
+      else if (k === "r") { e.preventDefault(); this.toggleRadarOverlay(); }
+      else if (k === "m") { e.preventDefault(); this.toggleMute(); }
+      else if (k === "p") { e.preventDefault(); this.setProjectionMode(this.stage.currentProjection === "perspective" ? "orthographic" : "perspective"); }
+      else if (k === "f") { e.preventDefault(); this.frameObjectives(); }
+      else if (k === "b") { e.preventDefault(); this.setLayer("unitLabels", !this.layers.unitLabels); }
     };
     const keyTarget: HTMLElement | Window = options.globalKeys ? window : this.root;
     keyTarget.addEventListener("keydown", keys as EventListener);
@@ -533,7 +638,7 @@ export class ReplayViewer {
     this.terrain.setShadowStrength?.(this.shadowStrength);
     this.terrain.setOverlays?.({ grid: this.showGrid, contours: this.showContours });
     this.stage.scene.add(this.terrain.root);
-    this.vision.setTerrain(this.terrain);
+    this.vision.setTerrain(this.terrain, map?.entry.slug ?? null);
   }
 
   // ---------------------------------------------------------------- 观察者、图层、主题
@@ -555,6 +660,7 @@ export class ReplayViewer {
       this.unitLabelsButton.setAttribute("aria-pressed", String(on));
       this.syncSubControls(this.unitLabelsSub, on);
       if (!on) this.badges.hide();
+      saveReplayPrefs({ unitLabels: on });
     }
     if (key === "captions") {
       this.syncSubControls(this.captionsSub, on);
@@ -640,7 +746,11 @@ export class ReplayViewer {
     // 1. 画面与镜头：简报视觉风格 + 投影分段切换 + 快捷机位 + 1× 真实地形光影 + 景深 + 跟随
     const cameraGroup = group("画面与镜头");
     const styleRow = html("div", "rv-option-row");
-    styleRow.append(html("span", "rv-opt-label", "简报风格"));
+    const styleLabelWrap = html("span", "rv-opt-label", "简报风格");
+    const thermalBadge = html("span", "rv-opt-badge", "热成像皮肤");
+    thermalBadge.hidden = this.theme.id !== "thermal";
+    this.thermalBadge = thermalBadge;
+    styleRow.append(styleLabelWrap, thermalBadge);
     const styleSeg = html("div", "rv-segmented");
     styleSeg.setAttribute("role", "group");
     styleSeg.setAttribute("aria-label", "简报视觉风格");
@@ -649,7 +759,7 @@ export class ReplayViewer {
       const btn = html("button", "", presetTheme.label);
       btn.type = "button";
       btn.setAttribute("aria-pressed", String(this.theme.id === presetTheme.id));
-      btn.onclick = () => this.setTheme(presetTheme);
+      btn.onclick = () => this.selectUserTheme(presetTheme);
       styleSeg.append(btn);
       this.themeSegments.push({ theme: presetTheme, button: btn });
     }
@@ -690,6 +800,7 @@ export class ReplayViewer {
     const shadowRow = switchOption("山体与建筑光影", this.shadowStrength > 0.5, on => {
       this.shadowStrength = on ? 1 : 0;
       this.terrain?.setShadowStrength?.(this.shadowStrength);
+      saveReplayPrefs({ shadowStrength: this.shadowStrength });
       this.stage.invalidate();
     }).row;
 
@@ -731,11 +842,13 @@ export class ReplayViewer {
       localChip("战术网格", this.showGrid, on => {
         this.showGrid = on;
         this.terrain?.setOverlays?.({ grid: on });
+        saveReplayPrefs({ showGrid: on });
         this.stage.invalidate();
       }),
       localChip("等高线", this.showContours, on => {
         this.showContours = on;
         this.terrain?.setOverlays?.({ contours: on });
+        saveReplayPrefs({ showContours: on });
         this.stage.invalidate();
       }),
     );
@@ -758,10 +871,13 @@ export class ReplayViewer {
     }
 
     const visSub = html("div", "rv-opt-sub");
-    const radarSwitch = switchOption("防空雷达包络", this.vision.radarVisible, on => {
+    const radarOpt = switchOption("防空雷达包络 (R)", this.vision.radarVisible, on => {
       this.vision.setShowRadar(on);
+      saveReplayPrefs({ showRadar: on });
       this.stage.invalidate();
-    }).row;
+    });
+    this.radarInput = radarOpt.input;
+    const radarSwitch = radarOpt.row;
     const legacyRadarRow = switchOption("旧存档假定雷达开启", this.vision.assumeRadarOnLegacy, on => {
       this.vision.setAssumeRadarWhenMissing(on);
       this.stage.invalidate();
@@ -772,6 +888,7 @@ export class ReplayViewer {
     this.radarTelemetryHint = radarTelemetryHint;
     const spotSwitch = switchOption("点亮连线与锁定环", this.vision.spotIndicatorsVisible, on => {
       this.vision.setShowSpotIndicators(on);
+      saveReplayPrefs({ showSpotIndicators: on });
       this.stage.invalidate();
     }).row;
     const legend = html("div", "rv-vis-legend");
@@ -903,10 +1020,65 @@ export class ReplayViewer {
     this.stage.invalidate();
   }
 
-  setTheme(theme: ReplayTheme, palette = this.options.palette) {
+  /** 是否由用户在回放器内显式选定过双简报主题（避免应用皮肤微调覆盖用户的选择）。 */
+  get hasUserThemeOverride() { return this.userPickedTheme; }
+
+  setTheme(theme: ReplayTheme, palette = this.options.palette, fromSkin = false) {
+    if (fromSkin && this.userPickedTheme && theme.id !== "thermal") {
+      if (palette !== this.options.palette) {
+        this.options.palette = palette;
+        this.applyTheme();
+      }
+      return;
+    }
     this.options.theme = theme;
     this.options.palette = palette;
     this.applyTheme();
+  }
+
+  private selectUserTheme(theme: ReplayTheme) {
+    this.userPickedTheme = true;
+    if (theme.id === "briefing" || theme.id === "satellite") saveReplayPrefs({ themeId: theme.id });
+    this.setTheme(theme);
+  }
+
+  toggleBriefingTheme() {
+    this.selectUserTheme(this.theme.id === "satellite" ? briefingTheme : satelliteTheme);
+  }
+
+  private syncThemeUi() {
+    const id = this.options.theme?.id ?? this.theme.id;
+    for (const seg of this.themeSegments) {
+      seg.button.setAttribute("aria-pressed", String(seg.theme.id === id));
+    }
+    if (this.thermalBadge) this.thermalBadge.hidden = id !== "thermal";
+    const isSat = id === "satellite";
+    const isThermal = id === "thermal";
+    this.themeButton.textContent = isThermal ? "热成像" : isSat ? "写实" : "简略";
+    this.themeButton.setAttribute("aria-pressed", String(isSat));
+    this.themeButton.title = isThermal
+      ? "当前热成像皮肤 · 点击切换 3D 写实简报 (T)"
+      : isSat
+        ? "当前 3D 写实简报 · 点击切换简略简报 (T)"
+        : "当前简略简报 · 点击切换 3D 写实简报 (T)";
+  }
+
+  private syncQuickToolStates() {
+    this.syncThemeUi();
+    this.unitLabelsButton.setAttribute("aria-pressed", String(this.layers.unitLabels));
+    const isPersp = this.stage.currentProjection === "perspective";
+    this.projectionButton.setAttribute("aria-pressed", String(isPersp));
+    this.projectionButton.textContent = isPersp ? "透视" : "正交";
+    for (const seg of this.projectionSegments) {
+      seg.button.setAttribute("aria-pressed", String(seg.value === this.stage.currentProjection));
+    }
+    const mode = this.vision.currentMode;
+    this.visionButton.setAttribute("aria-pressed", String(mode !== "off"));
+    this.visionButton.textContent = mode === "alpha" ? "视野:A" : mode === "bravo" ? "视野:B" : mode === "both" ? "视野:双" : "视野";
+    for (const seg of this.visionSegments) {
+      seg.button.setAttribute("aria-pressed", String(seg.value === mode));
+    }
+    this.syncSubControls(this.visionSub, mode !== "off");
   }
 
   setPalette(palette: ViewerPalette) {
@@ -943,9 +1115,7 @@ export class ReplayViewer {
     this.zones.setTheme(theme);
     this.vision.setTheme(theme);
     this.terrain?.setTheme(theme);
-    for (const seg of this.themeSegments) {
-      seg.button.setAttribute("aria-pressed", String(seg.theme.id === base.id));
-    }
+    this.syncThemeUi();
     this.root.style.setProperty("--rv-bg", theme.background);
     this.updateFollowReadout();
     this.trailMap?.refreshColors(theme);
@@ -1020,25 +1190,25 @@ export class ReplayViewer {
       s.setAttribute("aria-hidden", "true");
       return s;
     };
+    const themeBtn = this.themeButton;
+    themeBtn.type = "button";
+    themeBtn.title = "切换简略简报 / 3D 写实简报 (T)";
+    themeBtn.onclick = () => this.toggleBriefingTheme();
     const labels = this.unitLabelsButton;
     labels.type = "button";
-    labels.title = "开关游戏单位兵牌";
+    labels.title = "开关游戏单位兵牌 (B)";
     labels.setAttribute("aria-pressed", String(this.layers.unitLabels));
     labels.onclick = () => this.setLayer("unitLabels", !this.layers.unitLabels);
     const proj = this.projectionButton;
     proj.type = "button";
-    proj.title = "切换正交 / 透视投影";
+    proj.title = "切换正交 / 透视投影 (P)";
     proj.setAttribute("aria-pressed", String(this.stage?.currentProjection === "perspective"));
     proj.onclick = () => this.setProjectionMode(this.stage.currentProjection === "perspective" ? "orthographic" : "perspective");
     const vis = this.visionButton;
     vis.type = "button";
-    vis.title = "循环切换 3D 阵营视野覆盖层（关 / Alpha / Bravo / 双方）";
+    vis.title = "循环切换 3D 阵营视野覆盖层（关 / Alpha / Bravo / 双方）(V)";
     vis.setAttribute("aria-pressed", "false");
-    const visOrder: VisionMode[] = ["off", "alpha", "bravo", "both"];
-    vis.onclick = () => {
-      const idx = visOrder.indexOf(this.vision.currentMode);
-      this.setVisionOverlay(visOrder[(idx + 1) % visOrder.length]);
-    };
+    vis.onclick = () => this.cycleVisionOverlay();
     const drag = html("button", "rv-qt-touch", "平移");
     drag.type = "button";
     const updateDrag = () => {
@@ -1059,17 +1229,40 @@ export class ReplayViewer {
       this.stage.zoomAt(factor);
     };
     tools.append(
+      themeBtn, sep(),
       labels, proj, vis, sep(),
       drag, sep("rv-qt-touch-sep"),
       button("+", "放大", () => zoom(0.75)),
       button("−", "缩小", () => zoom(1 / 0.75)),
-      button("全图", "查看全图", () => this.frameObjectives()),
+      button("全图", "查看全图 (F)", () => this.frameObjectives()),
     );
     return tools;
   }
 
+  cycleVisionOverlay() {
+    const order: VisionMode[] = ["off", "alpha", "bravo", "both"];
+    const idx = order.indexOf(this.vision.currentMode);
+    this.setVisionOverlay(order[(idx + 1) % order.length]);
+  }
+
+  toggleRadarOverlay() {
+    if (this.vision.currentMode === "off") {
+      this.vision.setShowRadar(true);
+      if (this.radarInput) this.radarInput.checked = true;
+      saveReplayPrefs({ showRadar: true });
+      this.setVisionOverlay("both");
+      return;
+    }
+    const next = !this.vision.radarVisible;
+    this.vision.setShowRadar(next);
+    if (this.radarInput) this.radarInput.checked = next;
+    saveReplayPrefs({ showRadar: next });
+    this.stage.invalidate();
+  }
+
   setVisionOverlay(mode: VisionMode) {
     this.vision.setMode(mode);
+    saveReplayPrefs({ visionMode: mode });
     for (const seg of this.visionSegments) {
       seg.button.setAttribute("aria-pressed", String(seg.value === mode));
     }
@@ -1082,6 +1275,7 @@ export class ReplayViewer {
 
   private setProjectionMode(projection: Projection) {
     this.stage.setProjection(projection);
+    saveReplayPrefs({ projection });
     for (const seg of this.projectionSegments) {
       seg.button.setAttribute("aria-pressed", String(seg.value === projection));
     }
@@ -1142,30 +1336,61 @@ export class ReplayViewer {
   }
 
   private volumeControl() {
-    const label = html("label", "rv-volume", "音量");
+    const wrap = html("div", "rv-volume");
+    const mute = html("button", "rv-mute");
+    mute.type = "button";
     const slider = html("input");
     Object.assign(slider, { type: "range", min: "0", max: "100", step: "1", value: "100" });
     slider.setAttribute("aria-label", "回放音量");
-    const key = "bax.replay.volumePercent";
-    try {
-      const saved = localStorage.getItem(key);
-      if (saved !== null && /^\d{1,3}$/.test(saved) && Number(saved) <= 100) slider.value = saved;
-    } catch { /* 存储不可用时，音量仍可在本次回放中调整。 */ }
-    const apply = () => {
-      this.audio.setVolume(slider.valueAsNumber / 100);
-      slider.setAttribute("aria-valuetext", slider.value + "%");
-      label.title = `回放音量 ${slider.value}%`;
+    const legacyKey = "bax.replay.volumePercent";
+    const prefs = loadReplayPrefs();
+    if (prefs.volumePercent !== undefined) {
+      slider.value = String(prefs.volumePercent);
+    } else {
+      try {
+        const saved = localStorage.getItem(legacyKey);
+        if (saved !== null && /^\d{1,3}$/.test(saved) && Number(saved) <= 100) slider.value = saved;
+      } catch { /* 存储不可用时，音量仍可在本次回放中调整。 */ }
+    }
+    if (slider.valueAsNumber > 0) this.lastNonZeroVolume = slider.valueAsNumber;
+    this.volumeSlider = slider;
+    const apply = (persist = false) => {
+      const pct = Math.max(0, Math.min(100, Math.round(slider.valueAsNumber)));
+      if (pct > 0) this.lastNonZeroVolume = pct;
+      this.audio.setVolume(pct / 100);
+      slider.setAttribute("aria-valuetext", pct + "%");
+      const muted = pct === 0;
+      mute.innerHTML = muted ? SPEAKER_MUTE_SVG : SPEAKER_ON_SVG;
+      mute.setAttribute("aria-pressed", String(muted));
+      mute.title = muted ? `取消静音，恢复 ${this.lastNonZeroVolume}% (M)` : `静音 (M) · 当前音量 ${pct}%`;
+      mute.setAttribute("aria-label", mute.title);
+      wrap.title = `回放音量 ${pct}%`;
+      if (persist) {
+        saveReplayPrefs({ volumePercent: pct, lastNonZeroVolume: this.lastNonZeroVolume });
+        try { localStorage.setItem(legacyKey, String(pct)); } catch { /* 仅在本次生效。 */ }
+      }
     };
-    apply();
+    apply(false);
+    mute.onclick = () => this.toggleMute();
     slider.oninput = () => {
-      apply();
+      apply(true);
       if (this.playing && slider.valueAsNumber > 0) void this.prepareAudio();
     };
-    slider.onchange = () => {
-      try { localStorage.setItem(key, slider.value); } catch { /* 仅在本次生效。 */ }
-    };
-    label.append(slider);
-    return label;
+    slider.onchange = () => apply(true);
+    wrap.append(mute, slider);
+    return wrap;
+  }
+
+  toggleMute() {
+    const slider = this.volumeSlider;
+    if (!slider) return;
+    if (slider.valueAsNumber > 0) {
+      this.lastNonZeroVolume = Math.max(10, Math.round(slider.valueAsNumber));
+      slider.value = "0";
+    } else {
+      slider.value = String(Math.max(10, this.lastNonZeroVolume));
+    }
+    slider.dispatchEvent(new Event("input"));
   }
 
   async prepareAudio() {
@@ -1202,7 +1427,31 @@ export class ReplayViewer {
 
   setSpeed(rate: number) {
     this.speed = rate;
+    if (SPEEDS.includes(rate)) saveReplayPrefs({ speed: rate });
     this.updateTransport();
+  }
+
+  /** 将 3D 相机平滑定位并拉近到指定单位在 at（默认当前时间）时刻的位置，并选中该单位。 */
+  focusUnit(id: number, at?: number, span = 900) {
+    const match = this.match;
+    const terrain = this.terrain;
+    const unit = match?.scene.byId.get(id);
+    if (!match || !terrain || !unit || unit.track.length < 4) return false;
+    const rawT = at ?? this.t;
+    const firstT = unit.track[0];
+    const lastT = unit.track[unit.track.length - 4];
+    const sampleT = Math.min(Math.max(rawT, firstT), lastT);
+    const pos = new Vector3();
+    if (!sampleTrack(unit.track, sampleT, pos)) return false;
+    pos.y = unit.air ? terrain.liftY(pos.x, pos.y, pos.z) : terrain.height(pos.x, pos.z);
+    this.stopFollowing();
+    this.stage.focus.copy(pos);
+    this.stage.span = Math.max(this.stage.minSpan, Math.min(this.stage.span, span));
+    this.stage.updateCamera();
+    this.units.selected = id;
+    this.stage.invalidate();
+    this.onChange?.();
+    return true;
   }
 
   setView(view: ViewName) {
@@ -1240,8 +1489,8 @@ export class ReplayViewer {
     else this.setView("wide");
   }
 
-  private pickEntity(x: number, y: number, slopPx = 10) {
-    const label = this.root.classList.contains("rv-ui-hidden") ? null : this.badges.pick(x, y);
+  private pickEntity(x: number, y: number, slopPx = 10, bypassBadges = false) {
+    const label = bypassBadges || this.root.classList.contains("rv-ui-hidden") ? null : this.badges.pick(x, y);
     return label ?? this.units.pick(this.stage.camera, x, y, this.stage.width, this.stage.height, slopPx)
       ?? (this.layers.supplies ? this.supplies.pick(this.stage, x, y) : null);
   }
@@ -1332,7 +1581,7 @@ export class ReplayViewer {
       const from = this.t;
       this.t += (now - this.lastTick) / 1000 * this.speed;
       if (!this.skipAudioTick && now - this.lastTick < 900) {
-        this.audio.tick(from, Math.min(this.t, match.scene.duration), this.stage, this.layers.shots, this.layers.bullets, this.selected);
+        this.audio.tick(from, Math.min(this.t, match.scene.duration), this.stage, this.layers.shots, this.layers.bullets, this.selected, this.speed);
       }
       if (this.t >= match.scene.duration) { this.t = match.scene.duration; this.setPlaying(false); }
     }
@@ -1359,7 +1608,7 @@ export class ReplayViewer {
     this.keepFlickering();
   }
 
-  private drawAt(time: number, animationTime: number) {
+  private drawAt(time: number, animationTime: number, visionMinInterval = 0.45) {
     const wpp = this.stage.worldPerPixel;
     this.units.showPads = this.layers.pads;
     this.units.begin(wpp, animationTime, this.stage.viewDistance);
@@ -1368,7 +1617,7 @@ export class ReplayViewer {
     this.effects.begin(wpp);
     this.terrain?.frame(wpp);
     if (this.match && this.terrain) {
-      this.vision.update(this.match.scene, this.terrain, time, this.units.selected, this.units.hovered, wpp);
+      this.vision.update(this.match.scene, this.terrain, time, this.units.selected, this.units.hovered, wpp, visionMinInterval);
     }
     this.syncVisionHud();
     this.supplies.draw(time, this.layers.supplies, this.effects);
@@ -1476,7 +1725,8 @@ export class ReplayViewer {
     return {
       end: restore,
       draw: (ctx, time, captions, animationTime) => {
-        this.drawAt(time, time);
+        // 传入成片墙钟 animationTime（避免高倍速导出时林地/压制狂闪），并把视野采样步长加密至 0.10s 消除低帧率抽帧
+        this.drawAt(time, animationTime, 0.10);
         if (unit && (unit.death === null || time < unit.death)) {
           const anchor = this.units.anchor(unit.id);
           if (anchor) { stage.focus.copy(anchor); stage.updateCamera(); }
@@ -1491,19 +1741,51 @@ export class ReplayViewer {
         ctx.shadowColor = "#101720";
         ctx.shadowBlur = 4;
         ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
         ctx.font = `600 12px ${this.hud.font}`;
-        for (const z of this.zones.entries()) {
+        // 复用 layoutZoneTags 防低俯角目标区文字重叠
+        const zoneEntries = this.zones.entries();
+        const zoneCandidates: { id: number; x: number; y: number; w: number; h: number }[] = [];
+        zoneEntries.forEach((z, idx) => {
           const point = stage.toScreen(z.anchor);
-          if (!point) continue;
+          if (!point) return;
+          const tw = Math.max(36, ctx.measureText(z.name).width + 14);
+          zoneCandidates.push({ id: idx, x: point.x, y: point.y, w: tw, h: 18 });
+        });
+        const placedZones = layoutZoneTags(zoneCandidates, { width: w, height: h, reserved: [{ left: 0, top: 0, right: Math.min(w, 460), bottom: this.vision.currentMode !== "off" ? 64 : 38 }] });
+        zoneEntries.forEach((z, idx) => {
+          const placed = placedZones.get(idx);
+          if (!placed) return;
           ctx.fillStyle = this.theme.objective[z.owner];
-          ctx.fillText(z.name, point.x, point.y);
-        }
+          ctx.fillText(z.name, placed.x, placed.y);
+        });
         const labels = this.labelFrame(time, animationTime);
         if (labels) this.badges.drawVideo(ctx, labels);
         ctx.textAlign = "left";
+        ctx.textBaseline = "alphabetic";
         ctx.fillStyle = this.hud.fg;
         ctx.font = `600 15px ${this.hud.font}`;
         ctx.fillText(this.el.title.textContent + "  ·  " + clock(time), 16, 25, w - 32);
+        // 视野层开启时在成片左上叠加视野/实时雷达状态胶囊，确保观众能看懂双色视野与雷达点阵
+        if (this.vision.currentMode !== "off" && this.lastVisionHudText) {
+          ctx.save();
+          ctx.shadowBlur = 0;
+          ctx.font = `500 11px ${this.hud.font}`;
+          const hudText = this.lastVisionHudText;
+          const maxPillW = Math.min(440, w - 32);
+          const pillW = Math.min(maxPillW, ctx.measureText(hudText).width + 18);
+          ctx.fillStyle = "rgba(9, 17, 27, 0.84)";
+          ctx.strokeStyle = "rgba(76, 194, 255, 0.45)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(16, 33, pillW, 22, 4);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = this.hud.fg;
+          ctx.textBaseline = "middle";
+          ctx.fillText(hudText, 25, 44, pillW - 18);
+          ctx.restore();
+        }
         if (captions && this.match) {
           const feed = this.feed.layout(this.match.scene, time, w, h);
           if (feed.rows.length) {
@@ -1731,11 +2013,11 @@ export class ReplayViewer {
     this.zones.clear();
     this.supplies.dispose();
     this.vision.dispose();
-    this.stage.scene.traverse(o => {
-      if (!(o instanceof Mesh)) return;
-      o.geometry.dispose();
-      for (const m of ([] as Material[]).concat(o.material)) m.dispose();
-    });
+    this.units.dispose();
+    this.trails.dispose();
+    this.projectiles.dispose();
+    this.effects.dispose();
+    this.badges.dispose();
     this.stage.dispose();
     this.root.remove();
   }

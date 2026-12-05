@@ -545,6 +545,10 @@
 .rv-end { font: 12px var(--rv-mono); color: var(--rv-muted); white-space: nowrap; }
 .rv-speed { background: var(--rv-surface-2); border: 1px solid var(--rv-border); border-radius: var(--rv-radius); padding: 5px 9px; font-family: var(--rv-mono) !important; }
 .rv-volume { display: inline-flex; align-items: center; gap: 5px; color: var(--rv-soft); font-size: 12px; white-space: nowrap; }
+.rv-mute { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 1px solid var(--rv-border); border-radius: var(--rv-radius-sm); background: var(--rv-surface-2); color: var(--rv-soft); }
+.rv-mute:hover { border-color: var(--rv-accent); color: var(--rv-fg); }
+.rv-mute[aria-pressed="true"] { border-color: var(--rv-accent); color: var(--rv-accent); }
+.rv-mute svg { width: 14px; height: 14px; display: block; }
 .rv-volume input { width: clamp(48px, 7cqw, 80px); margin: 0; accent-color: var(--rv-accent); cursor: pointer; }
 .rv-export-open, .rv-trail-back { flex: none; white-space: nowrap; background: var(--rv-surface-2); border: 1px solid var(--rv-border); border-radius: var(--rv-radius); padding: 5px 9px; }
 .rv :is(.rv-speed, .rv-export-open, .rv-trail-back):hover:not(:disabled) { border-color: var(--rv-accent); }

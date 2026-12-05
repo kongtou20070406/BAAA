@@ -126,6 +126,12 @@ export class TrailLayer {
   }
 
   get segments() { return this.count; }
+
+  dispose() {
+    this.mesh.removeFromParent();
+    this.geometry.dispose();
+    (this.mesh.material as ShaderMaterial).dispose();
+  }
 }
 
 const a = new Vector3(), b = new Vector3(), mid = new Vector3(), tinted = new Color();

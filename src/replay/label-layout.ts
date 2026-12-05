@@ -178,11 +178,11 @@ export function layoutBadgeGroups<T>(
     (a, b) => b.priority - a.priority || b.tieBreaker - a.tieBreaker || a.id - b.id,
   );
 
-  // 1. 同型号近距合并成 ×N 单元格
+  // 1. 同型号近距合并成 ×N 单元格（保留选中/悬停成员在原堆叠中，避免光标下跳动并使连点轮选稳定生效）
   const stacks: StackCell<T>[] = [];
   const byStack = new Map<string, StackCell<T>[]>();
   for (const c of sorted) {
-    if (c.stackKey && c.priority <= 1) {
+    if (c.stackKey) {
       const bucket = byStack.get(c.stackKey);
       let hit: StackCell<T> | null = null;
       if (bucket) {
@@ -227,13 +227,16 @@ export function layoutBadgeGroups<T>(
       });
     }
   }
+  for (const s of stacks) {
+    if (s.memberIds.length > 1) s.memberIds.sort((a, b) => a - b);
+  }
 
   // 2. 同阵营近距多兵种打包为紧凑并排编组条（同屏距离 <= groupRadius）
   const rawGroups: RawGroup<T>[] = [];
   const byGroup = new Map<string, RawGroup<T>[]>();
   for (const cell of stacks) {
     const gk = cell.lead.groupKey;
-    if (gk && cell.lead.groupRadius > 0 && cell.lead.priority <= 1) {
+    if (gk && cell.lead.groupRadius > 0) {
       const bucket = byGroup.get(gk);
       let host: RawGroup<T> | null = null;
       let bestDist = Infinity;
@@ -250,6 +253,7 @@ export function layoutBadgeGroups<T>(
         const n = host.cells.length;
         host.anchorX = (host.anchorX * n + cell.anchorX) / (n + 1);
         host.anchorY = (host.anchorY * n + cell.anchorY) / (n + 1);
+        host.priority = Math.max(host.priority, cell.lead.priority);
         host.totalTie += cell.totalTie;
         host.cells.push(cell);
         continue;
@@ -277,7 +281,7 @@ export function layoutBadgeGroups<T>(
     }
   }
 
-  rawGroups.sort((a, b) => b.priority - a.priority || b.totalTie - a.totalTie || a.cells[0].lead.id - b.cells[0].lead.id);
+  rawGroups.sort((a, b) => b.priority - a.priority || b.totalTie - a.totalTie || a.cells[0].memberIds[0] - b.cells[0].memberIds[0]);
 
   // 3. 计算每个编组条的紧凑网格尺寸，并仅在紧致半径内防重叠放置（绝不飞天）
   const placed: PlacedGroup<T>[] = [];
@@ -286,7 +290,7 @@ export function layoutBadgeGroups<T>(
   const groupGap = 4;
 
   for (const g of rawGroups) {
-    g.cells.sort((a, b) => b.totalTie - a.totalTie || b.members.length - a.members.length || a.lead.id - b.lead.id);
+    g.cells.sort((a, b) => b.totalTie - a.totalTie || b.members.length - a.members.length || a.memberIds[0] - b.memberIds[0]);
     const isDocked = g.cells.length > 1;
     let visibleCells = g.cells;
     if (isDocked && g.cells.length > maxCellsPerStrip) {

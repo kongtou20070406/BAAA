@@ -27,7 +27,7 @@ export { isAirborneType, maxSpeedOf, modelKindOf, UnitType, type UnitVariant } f
 export { UnitLayer, type UnitDraw } from "./unit-layer";
 export { FOW_CONFIG, metersFromWorldUnits, unitSpecById, unitSpecsTable, worldUnitsFromMeters, type FowGameConfig, type UnitGameSpec } from "./unit-specs";
 export { PAUSE_ICON_SVG, PLAY_ICON_SVG, setPlayIcon } from "./video-preview";
-export { ReplayViewer, type UnitCard, type ViewerLayers, type ViewerOptions, type ViewerPalette, type ViewName } from "./viewer";
+export { loadReplayPrefs, ReplayViewer, saveReplayPrefs, type ReplayPrefs, type UnitCard, type ViewerLayers, type ViewerOptions, type ViewerPalette, type ViewName } from "./viewer";
 export {
   DEFAULT_VISIBILITY_RULES, estimateTeamVisibility, forestOpticalIntegral, hasLineOfSight,
   type TeamSide, type UnitOpticsSpec, type UnitVisibility, type VisibilityCatalog, type VisibilityRules, type VisibilityTerrain,

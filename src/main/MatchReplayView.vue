@@ -13,7 +13,12 @@ import type { ReplaySceneFile } from "../shared/bindings/ReplaySceneFile";
 import type { ScenePlayer } from "../shared/bindings/ScenePlayer";
 import "./replay-skin.css";
 
-const props = defineProps<{ matchId: number; observer: number | null; palette: ViewerPalette }>();
+const props = defineProps<{
+  matchId: number;
+  observer: number | null;
+  palette: ViewerPalette;
+  initialScene?: ReplaySceneFile | null;
+}>();
 const emit = defineEmits<{
   roster: [players: ScenePlayer[]];
   sceneLoaded: [scene: ReplaySceneFile];
@@ -36,8 +41,10 @@ function applySeek(t: number, unitId: number | null = null, visionTeam?: VisionM
   }
   const targetT = Math.max(0, t - 5);
   viewer.seek(targetT);
-  if (unitId != null) viewer.select(unitId);
   if (visionTeam) viewer.setVisionOverlay(visionTeam);
+  if (unitId != null && !viewer.focusUnit(unitId, targetT)) {
+    viewer.select(unitId);
+  }
 }
 
 defineExpose({ seekTo: applySeek });
@@ -76,14 +83,15 @@ async function load() {
   error.value = "";
   viewer.clear("正在整理回放…");
   try {
-    const scene = await commands.replayScene(props.matchId);
+    const cached = props.initialScene && props.initialScene.match === props.matchId ? props.initialScene : null;
+    const scene = cached ?? await commands.replayScene(props.matchId);
     if (request !== revision || !viewer) return;
     if (!scene) {
       viewer.clear("本机未找到本场回放。");
       return;
     }
     emit("roster", scene.players);
-    emit("sceneLoaded", scene);
+    if (!cached) emit("sceneLoaded", scene);
     await viewer.load(scene, props.observer);
     if (request !== revision || !viewer) return;
     loaded = true;
@@ -103,7 +111,12 @@ onMounted(() => {
   try {
     const theme = skinTheme();
     themeId = theme.id;
-    viewer = new ReplayViewer(host.value!, { maps: `${import.meta.env.BASE_URL}replay-maps/`, palette: onMap(props.palette), theme });
+    viewer = new ReplayViewer(host.value!, {
+      maps: `${import.meta.env.BASE_URL}replay-maps/`,
+      palette: onMap(props.palette),
+      theme,
+      globalKeys: true,
+    });
     viewer.onChange = () => {
       selectedSupply.value = viewer?.selectedSupplyText ?? null;
       selectedUnit.value = viewer ? viewer.unitCard(viewer.selected) : null;
@@ -126,12 +139,13 @@ watch(() => props.observer, id => { if (id !== null) viewer?.setObserver(id); })
 // 战报配色本身也依赖外观，上面的 palette 监听通常会先触发；这里再设一次，setPalette 对相同的颜色不做事
 watch(appearanceRevision, () => {
   if (!viewer) return;
-  viewer.setPalette(onMap(props.palette));
+  const mapped = onMap(props.palette);
+  viewer.setPalette(mapped);
   const theme = skinTheme();
   if (theme.id === themeId) viewer.refreshStyle();
   else {
     themeId = theme.id;
-    viewer.setTheme(theme);
+    viewer.setTheme(theme, mapped, true);
   }
 });
 </script>
@@ -152,7 +166,7 @@ watch(appearanceRevision, () => {
     </div>
     <p v-if="selectedSupply" class="hint">{{ selectedSupply }}</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <p class="hint">左键拖动旋转，中键或右键拖动平移；右上角菜单可切换「简略简报 / 3D 写实简报」风格与 3D 阵营视野/雷达层，也可打开轨迹图。F1 隐藏或显示回放界面，空格播放暂停，← → 前后五秒。</p>
+    <p class="hint">左键旋转，中/右键平移，Alt+点击穿透兵牌选 3D 单位；快捷键：空格播放暂停、← → ±5s（,/. ±1s）、[ / ] 倍速、T 切简略/写实、V 视野、R 雷达、M 静音、P 投影、B 兵牌、F 全图、F1 隐显 UI。</p>
   </div>
 </template>
 

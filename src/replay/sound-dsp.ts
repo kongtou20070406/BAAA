@@ -77,8 +77,8 @@ export function buildNoiseSamples(sampleRate: number, durationSec = 3): Float32A
   return out;
 }
 
-/** 温和软削波曲线：让大口径火炮与爆炸更有模拟影院厚度，不破音刺耳。 */
-export function buildWarmCurve(drive = 1.65, size = 1024): Float32Array {
+/** 柔和软饱和曲线：压在压缩器之后、峰值限幅之前，仅对可控动态做温暖修饰而不硬削波。 */
+export function buildWarmCurve(drive = 1.18, size = 1024): Float32Array {
   const curve = new Float32Array(size);
   const norm = Math.tanh(drive);
   for (let i = 0; i < size; i++) {
@@ -86,6 +86,27 @@ export function buildWarmCurve(drive = 1.65, size = 1024): Float32Array {
     curve[i] = Math.tanh(x * drive) / norm;
   }
   return curve;
+}
+
+export interface AudioSpeedThrottle {
+  /** 同组冷却倍率（快进时拉长冷却，避免持续满载 18 复音爆豆疲劳） */
+  gapScale: number;
+  /** 单帧最多新起音的分组数 */
+  maxPerTick: number;
+  /** 整体战斗事件电平衰减 */
+  gainScale: number;
+  /** 是否保留履带/旋翼连续引擎循环 */
+  playMovement: boolean;
+  /** 是否抑制高频轻武器零碎枪声 */
+  suppressSmall: boolean;
+}
+
+/** 按回放倍速自适应衰减音频密度，避免 8×–32× 快进时形成爆豆噪音墙。 */
+export function audioSpeedThrottle(speed: number): AudioSpeedThrottle {
+  if (speed <= 2) return { gapScale: 1, maxPerTick: 5, gainScale: 1, playMovement: true, suppressSmall: false };
+  if (speed <= 4) return { gapScale: 1.35, maxPerTick: 4, gainScale: 0.9, playMovement: true, suppressSmall: false };
+  if (speed <= 8) return { gapScale: 2.0, maxPerTick: 3, gainScale: 0.72, playMovement: false, suppressSmall: true };
+  return { gapScale: 3.2, maxPerTick: 2, gainScale: 0.5, playMovement: false, suppressSmall: true };
 }
 
 export interface CueAcousticProfile {

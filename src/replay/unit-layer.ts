@@ -355,7 +355,28 @@ export class UnitLayer {
     applyLight(this.light, theme);
     for (const b of this.batches.values()) b.materials.setTheme(theme);
     (this.pads.material as ShaderMaterial).uniforms.uAlpha.value = theme.unit.pad;
-    (this.selectRing.material as ShaderMaterial).uniforms.uColor.value.set(theme.select.ring);
-    (this.hoverRing.material as ShaderMaterial).uniforms.uColor.value.set(theme.select.hover);
+    (this.selectRing.material as ShaderMaterial).uniforms.uColor.value = (this.selectRing.material as ShaderMaterial).uniforms.uColor.value.set(theme.select.ring);
+    (this.hoverRing.material as ShaderMaterial).uniforms.uColor.value = (this.hoverRing.material as ShaderMaterial).uniforms.uColor.value.set(theme.select.hover);
+  }
+
+  dispose() {
+    for (const b of this.batches.values()) {
+      this.scene.remove(b.depth, b.body);
+      b.depth.dispose();
+      b.body.dispose();
+      b.geometry.dispose();
+      b.materials.body.dispose();
+      b.materials.depth.dispose();
+    }
+    this.batches.clear();
+    this.scene.remove(this.pads, this.stems, this.selectRing, this.hoverRing);
+    this.pads.geometry.dispose();
+    this.pads.dispose();
+    (this.pads.material as ShaderMaterial).dispose();
+    this.stems.geometry.dispose();
+    (this.stems.material as LineBasicMaterial).dispose();
+    this.selectRing.geometry.dispose();
+    (this.selectRing.material as ShaderMaterial).dispose();
+    (this.hoverRing.material as ShaderMaterial).dispose();
   }
 }

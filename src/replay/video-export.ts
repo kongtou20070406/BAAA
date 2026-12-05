@@ -49,7 +49,7 @@ export function openVideoExport(options: ExportOptions) {
   dialog.setAttribute("aria-label", "导出回放视频");
   dialog.innerHTML = `<form>
     <h3>导出回放视频</h3>
-    <p>使用当前镜头、投影与图层。时间可填分:秒或秒数。</p>
+    <p>使用当前镜头、风格、投影与图层（导出的 MP4 为纯视频无音轨）。时间可填分:秒或秒数。</p>
     <fieldset>
       <label>开始时间<input name="start" type="text" autocomplete="off" required></label>
       <label>结束时间<input name="end" type="text" autocomplete="off" required></label>

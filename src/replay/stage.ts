@@ -15,7 +15,7 @@ export interface StageControls {
   panOnDrag?(pointerType?: string): boolean;
   onHover?(x: number, y: number): void;
   onLeave?(): void;
-  onClick?(x: number, y: number, pointerType?: string): void;
+  onClick?(x: number, y: number, pointerType?: string, altKey?: boolean): void;
   /** 返回 true 表示查看器已接管这次缩放。 */
   onZoom?(factor: number, x: number, y: number): boolean;
   onPanStart?(): void;
@@ -375,7 +375,7 @@ export class ReplayStage {
       endPointer(e);
       if (!click) return;
       const p = local(e);
-      handlers.onClick?.(p.x, p.y, e.pointerType);
+      handlers.onClick?.(p.x, p.y, e.pointerType, e.altKey);
     });
     el.addEventListener("pointercancel", endPointer);
     el.addEventListener("lostpointercapture", endPointer);

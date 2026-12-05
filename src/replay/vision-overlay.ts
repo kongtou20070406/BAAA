@@ -778,6 +778,8 @@ function overlayMaterial(tex: DataTexture, radarTex: DataTexture, theme: ReplayT
 const MAX_SPOT_RAYS = 28;
 const ARC_SEGMENTS = 6;
 const MAX_SPOT_RINGS = 96;
+const MAX_VISION_SPEC_CACHE = 3;
+const visionSpecCache = new Map<string, VisionGridSpec>();
 
 /** 3D 沙盘真实点亮单位视野、建筑/林地/地形三档通视阴影、双阵营分色防空雷达、高拱点亮连线与目标锁定环。 */
 export class VisionOverlay {
@@ -786,6 +788,8 @@ export class VisionOverlay {
   private showRadar = true;
   private assumeRadarWhenMissing = true;
   private showSpotIndicators = true;
+  private terrainRef: ReplayTerrain | null = null;
+  private terrainKey: string | null = null;
   private spec: VisionGridSpec | null = null;
   private mesh: Mesh | null = null;
   private material: ShaderMaterial | null = null;
@@ -866,6 +870,7 @@ export class VisionOverlay {
   get radarVisible(): boolean { return this.showRadar; }
   get assumeRadarOnLegacy(): boolean { return this.assumeRadarWhenMissing; }
   get spotIndicatorsVisible(): boolean { return this.showSpotIndicators; }
+  get isSpecReady(): boolean { return this.spec !== null; }
   get hiddenUnits(): ReadonlySet<number> { return this.hiddenIds; }
   get spotting(): ReadonlyMap<number, UnitVisibility> { return this.spottingMap; }
   get summary(): Readonly<VisionSpottingSummary> { return this.summaryCache; }
@@ -893,13 +898,15 @@ export class VisionOverlay {
   }
 
   occluderHeight(x: number, z: number): number {
-    return this.spec ? sampleOccluderHeight(this.spec, x, z) : -Infinity;
+    const spec = this.ensureSpec();
+    return spec ? sampleOccluderHeight(spec, x, z) : -Infinity;
   }
 
   setMode(mode: VisionMode) {
     if (this.mode === mode) return;
     this.mode = mode;
     this.lastTime = -Infinity;
+    if (mode !== "off") this.ensureMesh();
     if (this.material) {
       this.material.uniforms.uMode.value = mode === "alpha" ? 1 : mode === "bravo" ? 2 : mode === "both" ? 3 : 0;
     }
@@ -939,10 +946,46 @@ export class VisionOverlay {
     pos.needsUpdate = true;
   }
 
-  setTerrain(terrain: ReplayTerrain) {
+  /** 绑定当前地形：视野关闭时延迟构建 384×384 网格（按 mapKey 复用 LRU 缓存），消除开图首帧阻塞。 */
+  setTerrain(terrain: ReplayTerrain, mapKey?: string | null) {
     this.clearMesh();
-    const spec = buildVisionGridSpec(terrain, GRID_SIZE);
+    this.terrainRef = terrain;
+    this.terrainKey = mapKey ?? null;
+    this.spec = null;
+    this.lastTime = -Infinity;
+    if (this.mode !== "off") this.ensureMesh();
+    else this.syncVisibility();
+  }
+
+  private ensureSpec(): VisionGridSpec | null {
+    if (this.spec) return this.spec;
+    if (!this.terrainRef) return null;
+    if (this.terrainKey) {
+      const cached = visionSpecCache.get(this.terrainKey);
+      if (cached) {
+        visionSpecCache.delete(this.terrainKey);
+        visionSpecCache.set(this.terrainKey, cached);
+        this.spec = cached;
+        return cached;
+      }
+    }
+    const spec = buildVisionGridSpec(this.terrainRef, GRID_SIZE);
     this.spec = spec;
+    if (this.terrainKey) {
+      visionSpecCache.set(this.terrainKey, spec);
+      if (visionSpecCache.size > MAX_VISION_SPEC_CACHE) {
+        const oldest = visionSpecCache.keys().next().value;
+        if (oldest !== undefined) visionSpecCache.delete(oldest);
+      }
+    }
+    return spec;
+  }
+
+  private ensureMesh() {
+    if (this.mesh || !this.terrainRef) return;
+    const spec = this.ensureSpec();
+    if (!spec) return;
+    const terrain = this.terrainRef;
     const { bounds } = spec;
     const w = bounds.xmax - bounds.xmin;
     const d = bounds.zmax - bounds.zmin;
@@ -987,6 +1030,7 @@ export class VisionOverlay {
     selectedId: number | null = null,
     hoveredId: number | null = null,
     worldPerPixel = 4,
+    minTimeInterval = 0.45,
   ) {
     if (this.lastScene !== scene) {
       this.lastScene = scene;
@@ -994,7 +1038,9 @@ export class VisionOverlay {
       this.lastTime = -Infinity;
     }
 
-    if (this.mode === "off" || !this.spec || !this.texture || !this.radarTexture) return;
+    if (this.mode === "off") return;
+    if (!this.mesh) this.ensureMesh();
+    if (!this.spec || !this.texture || !this.radarTexture) return;
     const selectionChanged = selectedId !== this.lastSelected;
     const hoverChanged = hoveredId !== this.lastHovered;
     let radarCrossed = false;
@@ -1009,7 +1055,7 @@ export class VisionOverlay {
         if (radarCrossed) break;
       }
     }
-    const timeChanged = Math.abs(time - this.lastTime) >= 0.45 || radarCrossed;
+    const timeChanged = Math.abs(time - this.lastTime) >= minTimeInterval || radarCrossed;
 
     if (timeChanged || selectionChanged) {
       this.lastTime = time;
@@ -1215,9 +1261,13 @@ export class VisionOverlay {
 
   dispose() {
     this.clearMesh();
+    this.terrainRef = null;
+    this.terrainKey = null;
+    this.spec = null;
     this.spotLines.geometry.dispose();
     (this.spotLines.material as LineBasicMaterial).dispose();
     this.spotRings.geometry.dispose();
+    this.spotRings.dispose();
     (this.spotRings.material as ShaderMaterial).dispose();
     this.root.removeFromParent();
   }

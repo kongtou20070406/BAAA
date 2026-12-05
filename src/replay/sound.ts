@@ -2,12 +2,14 @@ import bank from "../replay-soundbank/bank.json";
 import bankUrl from "../replay-soundbank/combat.ogg?url";
 import { lowerBound, type Point3, type SceneUnit } from "./scene";
 import {
+  audioSpeedThrottle,
   buildBattlefieldImpulse,
   buildNoiseSamples,
   buildWarmCurve,
   computeAcousticSend,
   CUE_PROFILES,
 } from "./sound-dsp";
+import { NUCLEAR_SECONDS } from "./effects";
 import { distanceMix, movementCue, movementSpeed, ReplayListener, type MovementCue, type SpatialMix } from "./sound-space";
 import type { Cue, SoundEvent } from "./sound-events";
 import type { ReplayStage } from "./stage";
@@ -80,14 +82,14 @@ export class ReplayAudio {
   }
 
   private buildAudioGraph(ctx: AudioContext) {
-    // 主干总线：3 段影院战术均衡 -> 温和软饱和 -> 透明压缩限幅 -> 主音量
+    // 主干总线：先经总线压缩控制团战并发动态 -> 再进温和软饱和 -> 末尾砖墙峰值限幅（-0.5 dBFS），杜绝 WaveShaper 硬削波爆音
     const dryBus = ctx.createGain();
     dryBus.gain.value = 1;
 
     const subShelf = ctx.createBiquadFilter();
     subShelf.type = "lowshelf";
     subShelf.frequency.value = 90;
-    subShelf.gain.value = 2.0;
+    subShelf.gain.value = 1.5;
 
     // 柔和压平 3.2kHz 刺耳枪爆峰，让连发射击自然耐听
     const harshDip = ctx.createBiquadFilter();
@@ -101,16 +103,23 @@ export class ReplayAudio {
     airSmooth.frequency.value = 9500;
     airSmooth.gain.value = -0.8;
 
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14;
+    comp.knee.value = 10;
+    comp.ratio.value = 4.5;
+    comp.attack.value = 0.002;
+    comp.release.value = 0.10;
+
     const saturator = ctx.createWaveShaper();
-    saturator.curve = buildWarmCurve(1.25) as Float32Array<ArrayBuffer>;
+    saturator.curve = buildWarmCurve(1.18) as Float32Array<ArrayBuffer>;
     saturator.oversample = "2x";
 
-    const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -10;
-    comp.knee.value = 10;
-    comp.ratio.value = 4.0;
-    comp.attack.value = 0.003;
-    comp.release.value = 0.12;
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -0.5;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.001;
+    limiter.release.value = 0.05;
 
     const master = ctx.createGain();
     master.gain.value = this.volume;
@@ -129,21 +138,21 @@ export class ReplayAudio {
     reverbPre.Q.value = 0.45;
 
     const reverbReturn = ctx.createGain();
-    reverbReturn.gain.value = 0.54;
+    reverbReturn.gain.value = 0.48;
 
     // 共享 3 秒轻柔室外微风底噪（极低电平，仅在播放对局时托底）
     const noiseSamples = buildNoiseSamples(ctx.sampleRate, 3.0);
     const noiseBuf = ctx.createBuffer(1, noiseSamples.length, ctx.sampleRate);
     noiseBuf.getChannelData(0).set(noiseSamples);
 
-    dryBus.connect(subShelf).connect(harshDip).connect(airSmooth).connect(saturator).connect(comp).connect(master).connect(ctx.destination);
+    dryBus.connect(subShelf).connect(harshDip).connect(airSmooth).connect(comp).connect(saturator).connect(limiter).connect(master).connect(ctx.destination);
     reverb.connect(reverbPre).connect(reverbReturn).connect(subShelf);
 
     this.dryBus = dryBus;
     this.reverbBus = reverb;
     this.master = master;
     this.noiseBuffer = noiseBuf;
-    this.masterNodes = [dryBus, subShelf, harshDip, airSmooth, saturator, comp, master, reverb, reverbPre, reverbReturn];
+    this.masterNodes = [dryBus, subShelf, harshDip, airSmooth, comp, saturator, limiter, master, reverb, reverbPre, reverbReturn];
   }
 
   private updateAmbient(active: boolean, viewDistance = 1800) {
@@ -222,7 +231,7 @@ export class ReplayAudio {
     if (this.generation === generation && !document.hidden) this.play(cue, 1, distanceMix(cue, distance), 1, null);
   }
 
-  private play(cue: Cue, level: number, spatial: SpatialMix, rate: number, position: Point3 | null, loop = false, delayOffset = 0) {
+  private play(cue: Cue, level: number, spatial: SpatialMix, rate: number, position: Point3 | null, loop = false, delayOffset = 0, speed = 1) {
     const ctx = this.ctx;
     if (!ctx || !this.buffer || !this.dryBus || !this.reverbBus || !this.volume || ctx.state !== "running") return null;
     const priority = mix[cue][2];
@@ -238,7 +247,9 @@ export class ReplayAudio {
 
     const profile = CUE_PROFILES[cue];
     const { wet, delaySec } = computeAcousticSend(cue, spatial.distance);
-    const startAt = ctx.currentTime + (loop ? 0 : delaySec + delayOffset);
+    // 高倍速播放时压缩声速延迟，防止核爆/重炮声音明显滞后于画面
+    const effDelay = speed > 2 ? delaySec / Math.min(speed * 0.5, 4) : delaySec;
+    const startAt = ctx.currentTime + (loop ? 0 : effDelay + delayOffset);
 
     const source = ctx.createBufferSource();
     const gain = ctx.createGain();
@@ -299,8 +310,19 @@ export class ReplayAudio {
         gain.gain.linearRampToValueAtTime(peak, startAt + .05);
         gain.gain.setValueAtTime(peak, startAt + duration - .08);
         gain.gain.linearRampToValueAtTime(0, startAt + duration);
+        source.start(startAt, offset, duration);
+      } else if (cue === "nuclear" && speed >= 4) {
+        // 高倍速下保持核爆原低沉音高，按视觉火球实时余长平滑收尾，避免火球消失 2.5s 后仍长鸣
+        const playDur = Math.min(duration, Math.max(1.75, NUCLEAR_SECONDS / speed + 0.5));
+        const fadeTail = Math.min(0.45, playDur * 0.25);
+        const peak = trimmedLevel * spatial.gain;
+        gain.gain.setValueAtTime(peak, startAt);
+        gain.gain.setValueAtTime(peak, startAt + playDur - fadeTail);
+        gain.gain.linearRampToValueAtTime(0, startAt + playDur);
+        source.start(startAt, offset, playDur);
+      } else {
+        source.start(startAt, offset, duration);
       }
-      source.start(startAt, offset, duration);
     }
     return voice;
   }
@@ -344,9 +366,10 @@ export class ReplayAudio {
     }
   }
 
-  tick(from: number, to: number, stage: ReplayStage, shots: boolean, bullets: boolean, selected: number | null) {
+  tick(from: number, to: number, stage: ReplayStage, shots: boolean, bullets: boolean, selected: number | null, speed = 1) {
     if (to <= from || !this.volume || !this.buffer || !this.ctx || !this.build || document.hidden) return;
     const events = this.events ??= this.build(), now = this.ctx.currentTime;
+    const throttle = audioSpeedThrottle(speed);
     this.listener.update(stage);
     this.updateAmbient(true, stage.viewDistance);
     if (now >= this.nextSpatial) {
@@ -354,28 +377,35 @@ export class ReplayAudio {
       for (const voice of this.voices) {
         if (voice.position) this.updateVoice(voice, this.listener.mix(voice.cue, voice.position), voice.level);
       }
-      this.updateMovement(to);
+      if (throttle.playMovement) {
+        this.updateMovement(to);
+      } else if (this.loops.size) {
+        for (const voice of this.loops.values()) this.fade(voice, .12);
+        this.loops.clear();
+      }
     }
     const picks = new Map<string, { e: SoundEvent; spatial: SpatialMix; rank: number }>();
     for (let i = lowerBound(events, from, e => e.at); i < events.length && events[i].at <= to; i++) {
       const e = events[i], [group, gap, priority] = mix[e.cue];
-      if (e.at <= from || now - (this.last.get(group) ?? -Infinity) < gap) continue;
+      const effGap = e.cue === "nuclear" || e.cue === "capture" ? gap : gap * throttle.gapScale;
+      if (e.at <= from || now - (this.last.get(group) ?? -Infinity) < effGap) continue;
       if (!shots && e.cue !== "destroy" && e.cue !== "capture") continue;
-      if (!bullets && group === "small") continue;
+      if ((!bullets || throttle.suppressSmall) && group === "small") continue;
       const spatial = e.position ? this.listener.mix(e.cue, e.position) : distanceMix(e.cue, 0);
-      const gain = e.gain * spatial.gain;
+      const gain = e.gain * spatial.gain * (e.cue === "nuclear" || e.cue === "capture" ? 1 : throttle.gainScale);
       if (gain < .022) continue;
       const rank = priority + gain + (e.unit === selected ? .7 : 0);
       if (rank > (picks.get(group)?.rank ?? -Infinity)) picks.set(group, { e, spatial, rank });
     }
     let slot = 0;
-    for (const { e, spatial } of [...picks.values()].sort((a, b) => b.rank - a.rank).slice(0, 5)) {
+    for (const { e, spatial } of [...picks.values()].sort((a, b) => b.rank - a.rank).slice(0, throttle.maxPerTick)) {
       const spread = CUE_PROFILES[e.cue].pitchSpread;
       const hash = ((Math.round(e.at * 137) + e.unit * 31) % 19 - 9) / 9;
       const rate = spread ? 1 + hash * spread : 1;
       // 微小起音错位（0..24ms），避免齐射或同时命中叠成单声道咔嗒声
       const microOffset = slot * 0.008 + Math.abs(hash) * 0.006;
-      if (this.play(e.cue, e.gain, spatial, rate, e.position, false, microOffset)) {
+      const effGain = e.cue === "nuclear" || e.cue === "capture" ? e.gain : e.gain * throttle.gainScale;
+      if (this.play(e.cue, effGain, spatial, rate, e.position, false, microOffset, speed)) {
         this.last.set(mix[e.cue][0], now);
         slot++;
       }

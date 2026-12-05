@@ -555,7 +555,7 @@ function pendingText(row: HistoryRow | null | undefined): string {
         <button v-if="!replay" type="button" :disabled="!!replayBusy" @click="readReplay('download')">下载本场回放</button>
         <p v-if="!replayBusy && !replayError && !replay" class="hint">本机未找到本场回放，单位回收时间可能不准确。</p>
         <MatchReplayView v-if="replayOpen && replay" ref="replayViewRef" :key="replay.path" :match-id="replay.matchId" :palette="replayPalette"
-          :observer="perspectiveId ?? localId" @roster="replayRoster = $event" @scene-loaded="onReplaySceneLoaded" />
+          :observer="perspectiveId ?? localId" :initial-scene="replaySceneCache" @roster="replayRoster = $event" @scene-loaded="onReplaySceneLoaded" />
       </div>
       <details v-for="p in extraReplayPlayers" :key="p.id ?? 'unknown'" class="replay-extra">
         <summary>{{ replayPlayerName(p) }} · 单位摧毁明细</summary>
