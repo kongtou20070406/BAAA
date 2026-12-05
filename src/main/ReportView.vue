@@ -140,7 +140,7 @@ watch([replayViewRef, pendingJump], ([viewRef, target]) => {
   pendingJump.value = null;
 }, { flush: "post" });
 
-async function jumpToReplayMoment(t: number, unitId: number, visionTeam: "alpha" | "bravo") {
+async function jumpToReplayMoment(t: number, unitId: number | null, visionTeam: "alpha" | "bravo") {
   auditError.value = null;
   pendingJump.value = { t, unitId, visionTeam, seq: ++jumpSeq };
   if (!replayOpen.value) {
@@ -526,6 +526,59 @@ function pendingText(row: HistoryRow | null | undefined): string {
             </span>
           </div>
           <p v-if="!audit.hasRadarTelemetry" class="hint">该回放缺少 0xd1 实时雷达遥测流，雷达开关统计不可用；视野盲区阵亡按未开雷达通视估算。</p>
+
+          <div v-if="audit.worstThreeMinWindow || audit.firstHeavyLoss || audit.efficiencyTimeline.length" class="audit-section">
+            <div class="eff-head">
+              <strong>30 秒净效率时间线（最亏 3 分钟 &amp; 首次重损定位）</strong>
+              <div class="eff-actions">
+                <button
+                  v-if="audit.worstThreeMinWindow"
+                  type="button"
+                  class="jump-btn bad"
+                  @click="jumpToReplayMoment(audit.worstThreeMinWindow.topLossT, audit.worstThreeMinWindow.topLossUnitId, audit.team)"
+                >
+                  定位最亏 3 分钟 ({{ mmss(audit.worstThreeMinWindow.startSec * 1000) }}–{{ mmss(audit.worstThreeMinWindow.endSec * 1000) }}, {{ audit.worstThreeMinWindow.netValue }}分)
+                </button>
+                <button
+                  v-if="audit.firstHeavyLoss"
+                  type="button"
+                  class="jump-btn"
+                  @click="jumpToReplayMoment(audit.firstHeavyLoss.t, audit.firstHeavyLoss.unitId, audit.team)"
+                >
+                  定位首次重损 ({{ mmss(audit.firstHeavyLoss.t * 1000) }} · {{ audit.firstHeavyLoss.unitName }} {{ audit.firstHeavyLoss.cost }}分)
+                </button>
+              </div>
+            </div>
+            <div v-if="audit.efficiencyTimeline.length" class="eff-bars" role="list" aria-label="30秒净效率时间线">
+              <button
+                v-for="b in audit.efficiencyTimeline"
+                :key="b.startSec"
+                type="button"
+                class="eff-bar-cell"
+                :class="{
+                  pos: b.netValue > 0,
+                  neg: b.netValue < 0,
+                  worst: audit.worstThreeMinWindow && b.startSec >= audit.worstThreeMinWindow.startSec && b.endSec <= audit.worstThreeMinWindow.endSec,
+                }"
+                :title="`${mmss(b.startSec * 1000)}–${mmss(b.endSec * 1000)}｜击毁 +${b.killValue} 分 (${b.killCount}) · 损失 -${b.lossValue} 分 (${b.lossCount}) · 净差 ${b.netValue >= 0 ? '+' : ''}${b.netValue} 分（点击跳转回放）`"
+                @click="jumpToReplayMoment(b.startSec, null, audit.team)"
+              >
+                <span
+                  class="eff-fill"
+                  :style="{
+                    height: `${Math.min(100, Math.max(8, Math.round((Math.abs(b.netValue) / Math.max(200, ...audit.efficiencyTimeline.map(x => Math.abs(x.netValue)))) * 100)))}%`,
+                  }"
+                />
+              </button>
+            </div>
+            <p v-if="audit.worstThreeMinWindow" class="hint num">
+              最亏窗口 {{ mmss(audit.worstThreeMinWindow.startSec * 1000) }}–{{ mmss(audit.worstThreeMinWindow.endSec * 1000) }}：击毁 +{{ audit.worstThreeMinWindow.killValue }} / 损失 -{{ audit.worstThreeMinWindow.lossValue }}（净 {{ audit.worstThreeMinWindow.netValue }} 分）<template v-if="audit.worstThreeMinWindow.topLossUnitName">，最大单损：<b>{{ audit.worstThreeMinWindow.topLossUnitName }}</b>（{{ audit.worstThreeMinWindow.topLossCost }} 分）</template>。
+            </p>
+            <p v-if="audit.firstHeavyLoss" class="hint num">
+              首次重损（≥200 分）：{{ mmss(audit.firstHeavyLoss.t * 1000) }} <b>{{ audit.firstHeavyLoss.unitName }}</b>（{{ audit.firstHeavyLoss.cost }} 分）被 {{ audit.firstHeavyLoss.killerName }} 击毁。
+            </p>
+          </div>
+
           <div v-if="audit.radarOnDeathEvents.length" class="audit-section">
             <strong>开雷达状态阵亡（防 SEAD / 反炮自检）</strong>
             <ul class="audit-list">
@@ -944,4 +997,55 @@ tr.self .name {
 .foot {
   margin-top: calc(16px * var(--bax-density));
 }
+.eff-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+.eff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.jump-btn.bad {
+  border-color: var(--bax-bad);
+  color: var(--bax-bad);
+}
+.eff-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 44px;
+  padding: 4px;
+  border: 1px solid var(--bax-border);
+  border-radius: var(--bax-radius-xs);
+  background: var(--bax-surface);
+  overflow-x: auto;
+}
+.eff-bar-cell {
+  flex: 1 0 6px;
+  max-width: 14px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  display: flex;
+  align-items: flex-end;
+  cursor: pointer;
+}
+.eff-bar-cell.worst {
+  background: color-mix(in srgb, var(--bax-bad) 18%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--bax-bad) 55%, transparent);
+}
+.eff-fill {
+  display: block;
+  width: 100%;
+  border-radius: 1px;
+  background: var(--bax-faint);
+}
+.eff-bar-cell.pos .eff-fill { background: var(--bax-good); }
+.eff-bar-cell.neg .eff-fill { background: var(--bax-bad); }
 </style>

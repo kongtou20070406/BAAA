@@ -17,6 +17,8 @@ import type { PlayerSearchHit } from "./bindings/PlayerSearchHit";
 import type { ReminderPreset } from "./bindings/ReminderPreset";
 import type { ReminderRule } from "./bindings/ReminderRule";
 import type { DeckCooldownEstimate } from "./bindings/DeckCooldownEstimate";
+import type { DeckHealthAudit } from "./bindings/DeckHealthAudit";
+import type { OpenerPlan } from "./bindings/OpenerPlan";
 import type { SpecOption } from "./bindings/SpecOption";
 import type { SpottingQuery } from "./bindings/SpottingQuery";
 import type { SpottingResult } from "./bindings/SpottingResult";
@@ -73,6 +75,20 @@ export interface OwnDeckCardView {
 }
 
 export type OwnDeckSource = "matchLog" | "manual" | "previewFallback" | "none";
+
+export interface OpenerAnchorContext {
+  objective: string;
+  kind: string;
+  rationale: string;
+}
+
+export interface ByokAdvisorConfig {
+  enabled: boolean;
+  provider: "openai" | "gemini" | "ollama";
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
 
 export interface OwnDeckBrief {
   deckName: string | null;
@@ -268,6 +284,27 @@ export const commands = {
   /** 基于敌方专精列表与己方卡组生成赛前威胁画像与反制缺口。 */
   getThreatBrief: (enemySpecIds: number[], deckName: string | null = null) =>
     invoke<ThreatBrief>("get_threat_brief", { enemySpecIds, deckName }),
+  /** 离线 L0 卡组健康体检（6 项编制缺口 + 三档造价曲线 + 首波 1000 分铺场可行性）。 */
+  getDeckHealth: (deckName: string | null = null) =>
+    invoke<DeckHealthAudit>("get_deck_health", { deckName }),
+  /** 首波出兵单生成：默认走纯本地规则引擎，开启 BYOK 后调用外部模型并经过白名单/份数/预算硬校验（0 幻觉）。 */
+  generateOpenerPlan: (params: {
+    deckName?: string | null;
+    mapName?: string | null;
+    objectives: string[];
+    anchors: OpenerAnchorContext[];
+    enemySpecIds: number[];
+    budget?: number;
+    byok?: ByokAdvisorConfig | null;
+  }) => invoke<OpenerPlan>("generate_opener_plan", {
+    deckName: params.deckName ?? null,
+    mapName: params.mapName ?? null,
+    objectives: params.objectives,
+    anchors: params.anchors,
+    enemySpecIds: params.enemySpecIds,
+    budget: params.budget ?? 1000,
+    byok: params.byok ?? null,
+  }),
   /** 获取排位 45 分钟三阶段预设提醒模板。 */
   getRankedReminderPresets: () => invoke<ReminderPreset[]>("get_ranked_reminder_presets"),
 };

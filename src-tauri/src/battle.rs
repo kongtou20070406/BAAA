@@ -113,8 +113,10 @@ pub fn start(app: AppHandle) {
                     IDLE_POLL
                 });
                 let predict_air = crate::overlay::air_prediction_enabled(&app);
+                let own_adjutant = crate::overlay::l1_adjutant_enabled(&app);
+                let capture_air_hud = predict_air || own_adjutant;
                 let reading = if enabled(&app) {
-                    read_once(&app, predict_air && shown.is_some() && in_match(&app))
+                    read_once(&app, capture_air_hud && shown.is_some() && in_match(&app))
                 } else {
                     None
                 };
@@ -171,7 +173,7 @@ pub fn start(app: AppHandle) {
                     continue;
                 }
                 doubted = None;
-                if predict_air && let Some((previous, _)) = &shown {
+                if capture_air_hud && let Some((previous, _)) = &shown {
                     crate::air::observe(&app, previous, &reading);
                 }
                 crate::overlay::sync_top_hud_cover(&app, true);

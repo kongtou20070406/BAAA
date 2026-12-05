@@ -13,7 +13,7 @@ import { fetchMapIndex, matchMapIndexEntry, type RawMapInfo } from "../shared/ma
 
 export interface ReplayJumpTarget {
   t: number;
-  unitId: number;
+  unitId: number | null;
   visionTeam: TeamSide;
   seq: number;
 }
@@ -54,6 +54,38 @@ export interface RadarUnitMicroStat {
 
 export type AuditTerrainMode = "heightfield" | "flat_approx";
 
+export interface EfficiencyBucket {
+  startSec: number;
+  endSec: number;
+  killValue: number;
+  lossValue: number;
+  netValue: number;
+  killCount: number;
+  lossCount: number;
+}
+
+export interface WorstWindow {
+  startSec: number;
+  endSec: number;
+  killValue: number;
+  lossValue: number;
+  netValue: number;
+  topLossUnitId: number | null;
+  topLossUnitName: string | null;
+  topLossCost: number;
+  topLossT: number;
+}
+
+export interface HeavyLossEvent {
+  t: number;
+  unitId: number;
+  unitName: string;
+  cost: number;
+  killerId: number | null;
+  killerName: string;
+  selfOwned: boolean;
+}
+
 export interface ReplaySelfAudit {
   team: TeamSide;
   observerPlayerId: number | null;
@@ -78,6 +110,9 @@ export interface ReplaySelfAudit {
     reconUptimePct: number;
   };
   visionGapEvents: VisionGapDeathEvent[];
+  efficiencyTimeline: EfficiencyBucket[];
+  worstThreeMinWindow: WorstWindow | null;
+  firstHeavyLoss: HeavyLossEvent | null;
 }
 
 const FLAT_TERRAIN: VisibilityTerrain = {
@@ -397,6 +432,96 @@ export function analyzeReplaySelfCoaching(
   }
   visionGapEvents.sort((a, b) => a.t - b.t);
 
+  // 4. 30 秒分桶净效率时间线、最亏 3 分钟窗口（连续 6 桶 = 180s）与首次重损（单车 >= 200 分）
+  const BUCKET_SECS = 30;
+  const HEAVY_LOSS_COST = 200;
+  const bucketCount = Math.max(1, Math.ceil(matchEnd / BUCKET_SECS));
+  const efficiencyTimeline: EfficiencyBucket[] = Array.from({ length: bucketCount }, (_, i) => ({
+    startSec: i * BUCKET_SECS,
+    endSec: Math.min(Math.ceil(matchEnd), (i + 1) * BUCKET_SECS),
+    killValue: 0,
+    lossValue: 0,
+    netValue: 0,
+    killCount: 0,
+    lossCount: 0,
+  }));
+
+  const unitCost = (u: SceneUnit): number => {
+    if (u.cost != null && u.cost > 0) return Math.round(u.cost);
+    const spec = unitSpecById(u.unit);
+    return spec && spec.cost > 0 ? Math.round(spec.cost) : 0;
+  };
+  const inFocus = (playerId: number): boolean =>
+    playerTeam.get(playerId) === team && (!selfHasUnits || playerId === observerPlayerId);
+
+  const friendlyLosses: { t: number; unitId: number; unitName: string; cost: number; killerId: number | null; killerName: string; selfOwned: boolean }[] = [];
+  for (const [t, killerId, victimId] of scene.deaths) {
+    const victim = scene.byId.get(victimId);
+    if (!victim) continue;
+    const killer = scene.byId.get(killerId);
+    const bi = Math.max(0, Math.min(bucketCount - 1, Math.floor(Math.max(0, t) / BUCKET_SECS)));
+    const cost = unitCost(victim);
+
+    if (inFocus(victim.player)) {
+      efficiencyTimeline[bi].lossValue += cost;
+      efficiencyTimeline[bi].lossCount += 1;
+      friendlyLosses.push({
+        t: Math.round(t * 10) / 10,
+        unitId: victim.id,
+        unitName: victim.name,
+        cost,
+        killerId: killer ? killer.id : null,
+        killerName: killer?.name ?? "未知火力",
+        selfOwned: observerPlayerId != null && victim.player === observerPlayerId,
+      });
+    } else if (killer && inFocus(killer.player) && playerTeam.get(victim.player) !== team) {
+      efficiencyTimeline[bi].killValue += cost;
+      efficiencyTimeline[bi].killCount += 1;
+    }
+  }
+
+  for (const b of efficiencyTimeline) {
+    b.netValue = b.killValue - b.lossValue;
+  }
+  friendlyLosses.sort((a, b) => a.t - b.t);
+
+  const firstHeavyLoss: HeavyLossEvent | null = friendlyLosses.find(e => e.cost >= HEAVY_LOSS_COST) ?? null;
+
+  const winBuckets = Math.min(6, efficiencyTimeline.length);
+  let worstThreeMinWindow: WorstWindow | null = null;
+  for (let startIdx = 0; startIdx + winBuckets <= efficiencyTimeline.length; startIdx++) {
+    let killValue = 0;
+    let lossValue = 0;
+    for (let k = 0; k < winBuckets; k++) {
+      killValue += efficiencyTimeline[startIdx + k].killValue;
+      lossValue += efficiencyTimeline[startIdx + k].lossValue;
+    }
+    const netValue = killValue - lossValue;
+    if (netValue >= 0) continue;
+    if (
+      !worstThreeMinWindow
+      || netValue < worstThreeMinWindow.netValue
+      || (netValue === worstThreeMinWindow.netValue && lossValue > worstThreeMinWindow.lossValue)
+    ) {
+      const startSec = efficiencyTimeline[startIdx].startSec;
+      const endSec = efficiencyTimeline[startIdx + winBuckets - 1].endSec;
+      const topLoss = friendlyLosses
+        .filter(e => e.t >= startSec && e.t <= endSec)
+        .sort((a, b) => b.cost - a.cost || a.t - b.t)[0];
+      worstThreeMinWindow = {
+        startSec,
+        endSec,
+        killValue,
+        lossValue,
+        netValue,
+        topLossUnitId: topLoss?.unitId ?? null,
+        topLossUnitName: topLoss?.unitName ?? null,
+        topLossCost: topLoss?.cost ?? 0,
+        topLossT: topLoss?.t ?? startSec,
+      };
+    }
+  }
+
   const overallDutyPct = totalAliveSecs > 0
     ? Math.round((totalRadarOnSecs / totalAliveSecs) * 1000) / 10
     : 0;
@@ -431,5 +556,8 @@ export function analyzeReplaySelfCoaching(
       reconUptimePct,
     },
     visionGapEvents,
+    efficiencyTimeline,
+    worstThreeMinWindow,
+    firstHeavyLoss,
   };
 }

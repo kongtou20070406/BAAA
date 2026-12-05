@@ -55,6 +55,28 @@ export interface DiagSettings {
   level: "off" | "standard" | "verbose";
 }
 
+export interface ComplianceSettings {
+  /** L0 零风险：静态兵种目录、22 张地形简报、本地日志/卡组与赛后复盘（默认开） */
+  l0OfflineTools: boolean;
+  /** L1 己方 HUD 战场副官：显式免责开关，默认关闭；仅读己方顶栏计分与右下角己方在场飞机 HUD */
+  l1OwnHudAdjutant: boolean;
+  /** L1 副官分级短提示音 */
+  l1SoundEnabled: boolean;
+  /** L1 副官紧急语音播报（默认关闭，仅高优事件播报极短指令） */
+  l1VoiceEnabled: boolean;
+  /** L2 敌方标记扫描：默认关闭，联机/排位强警示；未开启时不执行敌机红标像素扫描 */
+  l2EnemyMarkerScan: boolean;
+}
+
+export interface ByokAdvisorSettings {
+  /** 是否启用外部 BYOK 大模型生成首波出兵单（默认关闭，关闭时走 100% 本地规则引擎） */
+  enabled: boolean;
+  provider: "openai" | "gemini" | "ollama";
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
+
 /** 皮肤与个人调整，字段见 appearance.ts；读出来以后先用 normalizeAppearance 整理 */
 export type SkinSettings = Appearance;
 
@@ -68,6 +90,8 @@ interface Settings {
   "ui.alerts": AlertSettings;
   "ui.hotkeys": Hotkeys;
   "ui.diag": DiagSettings;
+  "ui.compliance": ComplianceSettings;
+  "ui.byokAdvisor": ByokAdvisorSettings;
 }
 
 export const defaults: Settings = {
@@ -89,6 +113,20 @@ export const defaults: Settings = {
     triggerRadarPacer: "Ctrl+Alt+R",
   },
   "ui.diag": { level: "standard" },
+  "ui.compliance": {
+    l0OfflineTools: true,
+    l1OwnHudAdjutant: false,
+    l1SoundEnabled: true,
+    l1VoiceEnabled: false,
+    l2EnemyMarkerScan: false,
+  },
+  "ui.byokAdvisor": {
+    enabled: false,
+    provider: "openai",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini",
+    apiKey: "",
+  },
 };
 
 type Key = keyof typeof defaults;

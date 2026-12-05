@@ -2,30 +2,44 @@
 // 赛前敌方专精威胁与反制缺口简报 + 己方全 7 类卡组与版本门控冷却速查抽屉。
 import { computed, onMounted, ref, watch } from "vue";
 
+import type { DeckHealthAudit } from "./bindings/DeckHealthAudit";
 import type { MatchView } from "./bindings/MatchView";
+import type { OpenerPlan } from "./bindings/OpenerPlan";
 import type { SpecOption } from "./bindings/SpecOption";
 import type { ThreatBrief } from "./bindings/ThreatBrief";
 import {
   commands,
   errorText,
+  useSnapshot,
   type DeckCategory,
+  type OpenerAnchorContext,
   type OwnDeckBrief,
   type OwnDeckCardView,
 } from "./engine";
 import { clock } from "./battle-text";
+import { fetchMapIndex, loadMapBrief, matchMapIndexEntry } from "./map-brief";
+import { useSetting } from "./settings";
 
 const props = defineProps<{
   match: MatchView | null;
   compact?: boolean;
 }>();
 
-const activeTab = ref<"threat" | "deck">("threat");
+const snapshot = useSnapshot();
+const byokSetting = useSetting(snapshot, "ui.byokAdvisor");
+const mapsBase = `${import.meta.env.BASE_URL}replay-maps`;
+
+const activeTab = ref<"threat" | "opener" | "deck">("threat");
 const selectedDeck = ref<string | null>(null);
 const manualSpecIds = ref<number[]>([]);
 const allSpecs = ref<SpecOption[]>([]);
 const categoryFilter = ref<DeckCategory | "all" | "radar">("all");
 const deckBrief = ref<OwnDeckBrief | null>(null);
 const threatBrief = ref<ThreatBrief | null>(null);
+const deckHealth = ref<DeckHealthAudit | null>(null);
+const openerPlan = ref<OpenerPlan | null>(null);
+const openerBudget = ref<number>(1000);
+const openerBusy = ref(false);
 const loading = ref(false);
 const failure = ref<string | null>(null);
 
@@ -92,13 +106,16 @@ async function refresh() {
   failure.value = null;
   try {
     const deckArg = selectedDeck.value;
-    const [deck, threat] = await Promise.all([
+    const [deck, threat, health] = await Promise.all([
       commands.getOwnDeckBrief(deckArg),
       commands.getThreatBrief(effectiveEnemySpecIds.value, deckArg),
+      commands.getDeckHealth(deckArg),
     ]);
     if (seq !== loadSeq) return;
     deckBrief.value = deck;
     threatBrief.value = threat;
+    deckHealth.value = health;
+    openerPlan.value = null;
     if (!selectedDeck.value && deck.deckName) {
       selectedDeck.value = deck.deckName;
     }
@@ -139,6 +156,58 @@ function coverageText(cov: string): string {
   }
 }
 
+function healthStatusText(status: string): string {
+  if (status === "ok") return "达标";
+  if (status === "warn") return "偏薄";
+  return "缺失";
+}
+
+function openerSourceLabel(source: OpenerPlan["source"]): string {
+  if (source === "byok") return "BYOK 顾问（白名单零幻觉已校验）";
+  if (source === "byokFallback") return "BYOK 回退本地规则";
+  return "本地规则引擎（L0 离线）";
+}
+
+async function runOpenerPlan() {
+  openerBusy.value = true;
+  failure.value = null;
+  try {
+    let objectives: string[] = [];
+    let anchors: OpenerAnchorContext[] = [];
+    const mapName = props.match?.map ?? null;
+    if (mapName) {
+      try {
+        const index = await fetchMapIndex(mapsBase);
+        const entry = matchMapIndexEntry(index, mapName);
+        if (entry) {
+          const brief = await loadMapBrief(entry.slug, mapsBase);
+          objectives = brief.objectives.map(o => o.name);
+          anchors = brief.anchors.slice(0, 12).map(a => ({
+            objective: a.objectiveName,
+            kind: `${a.badge}${a.label}`,
+            rationale: a.rationale,
+          }));
+        }
+      } catch {
+        // 地图加载失败时仍按卡组与通用点位生成
+      }
+    }
+    openerPlan.value = await commands.generateOpenerPlan({
+      deckName: selectedDeck.value,
+      mapName,
+      objectives,
+      anchors,
+      enemySpecIds: effectiveEnemySpecIds.value,
+      budget: openerBudget.value,
+      byok: byokSetting.value,
+    });
+  } catch (error) {
+    failure.value = errorText(error);
+  } finally {
+    openerBusy.value = false;
+  }
+}
+
 function groundCooldownText(card: OwnDeckCardView): { text: string; stale: boolean; title: string } | null {
   const g = card.groundCooldown;
   if (!g) return null;
@@ -171,6 +240,10 @@ function groundCooldownText(card: OwnDeckCardView): { text: string; stale: boole
         <button type="button" role="tab" :aria-selected="activeTab === 'threat'" :class="{ active: activeTab === 'threat' }" @click="activeTab = 'threat'">
           敌方专精威胁
           <span v-if="threatBrief?.counterGaps.length" class="dot-bad">{{ threatBrief.counterGaps.length }}</span>
+        </button>
+        <button type="button" role="tab" :aria-selected="activeTab === 'opener'" :class="{ active: activeTab === 'opener' }" @click="activeTab = 'opener'">
+          体检 &amp; 首波出兵
+          <span v-if="deckHealth?.loaded" class="cnt num">{{ deckHealth.score }}</span>
         </button>
         <button type="button" role="tab" :aria-selected="activeTab === 'deck'" :class="{ active: activeTab === 'deck' }" @click="activeTab = 'deck'">
           己方全卡组
@@ -242,6 +315,78 @@ function groundCooldownText(card: OwnDeckCardView): { text: string; stale: boole
             <div class="t-advice">{{ t.advice }}</div>
           </li>
         </ul>
+      </template>
+    </template>
+
+    <template v-else-if="activeTab === 'opener'">
+      <p v-if="!deckHealth?.loaded" class="hint">
+        未读取到本地 .dek 卡组文件，无法执行卡组体检或首波出兵单规划。
+      </p>
+      <template v-else>
+        <div class="health-head">
+          <span class="health-score num" :class="{ good: deckHealth.score >= 80, warn: deckHealth.score >= 50 && deckHealth.score < 80, bad: deckHealth.score < 50 }">
+            卡组健康度 {{ deckHealth.score }}/100
+          </span>
+          <span class="hint">{{ deckHealth.openerNote }}</span>
+        </div>
+
+        <div class="health-grid">
+          <div v-for="c in deckHealth.checks" :key="c.key" class="health-cell" :class="c.status" :title="c.detail">
+            <div class="hc-top">
+              <strong>{{ c.label }}</strong>
+              <span class="cov-pill" :class="c.status === 'ok' ? 'covered' : c.status === 'warn' ? 'weak' : 'missing'">
+                {{ healthStatusText(c.status) }} ×{{ c.count }}
+              </span>
+            </div>
+            <div class="hc-detail">{{ c.detail }}</div>
+          </div>
+        </div>
+
+        <div class="curve-row num">
+          <span class="hint">造价曲线：</span>
+          <span v-for="b in deckHealth.costCurve" :key="b.key" class="curve-chip">
+            {{ b.label }} · <b>{{ b.unitCopies }}</b> 份（{{ b.cardCount }} 卡）
+          </span>
+        </div>
+
+        <div class="opener-bar">
+          <label class="budget-pick">
+            <span>首波预算</span>
+            <select v-model.number="openerBudget" class="deck-select">
+              <option :value="1000">1000 分（排位默认）</option>
+              <option :value="1250">1250 分</option>
+              <option :value="1500">1500 分</option>
+            </select>
+          </label>
+          <button type="button" class="gen-btn" :disabled="openerBusy" @click="runOpenerPlan">
+            {{ openerBusy ? '正在推演…' : byokSetting.enabled ? '生成首波出兵单（BYOK + 白名单校验）' : '生成首波出兵单（本地规则）' }}
+          </button>
+        </div>
+
+        <div v-if="openerPlan" class="opener-result">
+          <div class="opener-meta">
+            <span class="cov-pill covered">{{ openerSourceLabel(openerPlan.source) }}</span>
+            <span class="num">
+              合计 <b>{{ openerPlan.totalCost }}</b> / {{ openerPlan.budget }} 分（余 {{ openerPlan.remainingBudget }} 分）
+            </span>
+            <span v-if="openerPlan.filteredHallucinations > 0" class="cov-pill weak">
+              已拦截 {{ openerPlan.filteredHallucinations }} 条非白名单幻觉
+            </span>
+          </div>
+          <p class="opener-summary">{{ openerPlan.summary }}</p>
+          <p v-for="w in openerPlan.warnings" :key="w" class="preview-warn">{{ w }}</p>
+          <ul class="card-list">
+            <li v-for="(item, idx) in openerPlan.allocations" :key="`${item.unitId}-${idx}`" class="deck-row">
+              <div class="c-main">
+                <span class="cat-tag">{{ item.role }}</span>
+                <strong>{{ item.unitName }}</strong>
+                <span class="num hint">×{{ item.count }} · {{ item.unitCost }}分（小计 {{ item.subtotal }}）</span>
+                <span class="radar-pill">→ {{ item.objective }}</span>
+              </div>
+              <div class="c-sub">{{ item.reason }}</div>
+            </li>
+          </ul>
+        </div>
       </template>
     </template>
 
@@ -466,4 +611,59 @@ function groundCooldownText(card: OwnDeckCardView): { text: string; stale: boole
   font-size: 10px;
   cursor: pointer;
 }
+.health-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.health-score {
+  padding: 2px 7px;
+  border-radius: var(--bax-radius-xs);
+  font-weight: 700;
+  font-size: 11px;
+}
+.health-score.good { background: color-mix(in srgb, var(--bax-good) 20%, transparent); color: var(--bax-good); }
+.health-score.warn { background: color-mix(in srgb, var(--bax-warn) 22%, transparent); color: var(--bax-warn); }
+.health-score.bad { background: color-mix(in srgb, var(--bax-bad) 22%, transparent); color: var(--bax-bad); }
+.health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 5px;
+}
+.threat-deck.compact .health-grid { grid-template-columns: 1fr 1fr; }
+.health-cell {
+  padding: 5px 7px;
+  border: 1px solid var(--bax-border);
+  border-left: 3px solid var(--bax-border);
+  border-radius: var(--bax-radius-xs);
+  background: var(--bax-surface-2);
+  display: grid;
+  gap: 2px;
+}
+.health-cell.ok { border-left-color: var(--bax-good); }
+.health-cell.warn { border-left-color: var(--bax-warn); }
+.health-cell.missing { border-left-color: var(--bax-bad); }
+.hc-top { display: flex; justify-content: space-between; align-items: center; gap: 4px; font-size: 11px; }
+.hc-detail { font-size: 10px; color: var(--bax-soft); }
+.curve-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 11px; }
+.curve-chip {
+  padding: 2px 6px;
+  border: 1px solid var(--bax-border);
+  border-radius: var(--bax-radius-xs);
+  background: var(--bax-surface-2);
+  color: var(--bax-soft);
+}
+.curve-chip b { color: var(--bax-fg); }
+.opener-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.budget-pick { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--bax-soft); }
+.gen-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--bax-accent);
+  border-radius: var(--bax-radius-xs);
+  background: color-mix(in srgb, var(--bax-accent) 18%, var(--bax-surface-2));
+  color: var(--bax-fg);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.gen-btn:disabled { opacity: 0.6; cursor: wait; }
+.opener-result { display: grid; gap: 5px; }
+.opener-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 11px; }
+.opener-summary { margin: 0; font-size: 11px; color: var(--bax-fg); }
 </style>

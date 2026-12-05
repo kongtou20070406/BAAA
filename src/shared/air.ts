@@ -85,10 +85,20 @@ export interface EnemyAirStatus {
   timers: EnemyTimer[];
 }
 
+export interface AirborneUnitView {
+  cardKey: string;
+  unitId: number;
+  name: string;
+  hpPct: number;
+  fuelPct: number;
+  returning: boolean;
+}
+
 export interface AirStatus {
   gameVersion: string;
   deck: string | null;
   own: AirCard[];
+  airborneUnits?: AirborneUnitView[];
   namesKnown: boolean;
   enemy: EnemyAirStatus;
 }

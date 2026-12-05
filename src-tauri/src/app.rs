@@ -159,6 +159,8 @@ pub fn run() {
             commands::compute_mutual_spotting,
             commands::get_own_deck_brief,
             commands::get_threat_brief,
+            commands::get_deck_health,
+            commands::generate_opener_plan,
             commands::get_ranked_reminder_presets,
         ])
         .setup(move |app| {

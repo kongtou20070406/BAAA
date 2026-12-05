@@ -17,7 +17,7 @@ import {
   worstContrast,
 } from "../shared/appearance";
 import { commands, errorText, useAppStatus, useSnapshot, type SourceCheck } from "../shared/engine";
-import { type DiagSettings, type Hotkeys, saveSetting, useSetting } from "../shared/settings";
+import { type ByokAdvisorSettings, type DiagSettings, type Hotkeys, saveSetting, useSetting } from "../shared/settings";
 import { appearanceRevision } from "../shared/skin";
 import { type SkinId, skins } from "../shared/skins";
 import PlayerDisplaySettings from "./PlayerDisplaySettings.vue";
@@ -98,6 +98,43 @@ function changeWidth(event: Event) {
 }
 const alerts = useSetting(snapshot, "ui.alerts");
 const hotkeys = useSetting(snapshot, "ui.hotkeys");
+const compliance = useSetting(snapshot, "ui.compliance");
+const byokAdvisor = useSetting(snapshot, "ui.byokAdvisor");
+const byokProvider = ref<ByokAdvisorSettings["provider"]>("openai");
+const byokBaseUrl = ref("");
+const byokModel = ref("");
+const byokApiKey = ref("");
+watch(
+  byokAdvisor,
+  (val) => {
+    byokProvider.value = val.provider;
+    byokBaseUrl.value = val.baseUrl;
+    byokModel.value = val.model;
+    byokApiKey.value = val.apiKey;
+  },
+  { immediate: true },
+);
+function onByokProviderChange() {
+  if (byokProvider.value === "gemini") {
+    byokBaseUrl.value = "https://generativelanguage.googleapis.com";
+    byokModel.value = "gemini-2.5-flash";
+  } else if (byokProvider.value === "ollama") {
+    byokBaseUrl.value = "http://127.0.0.1:11434";
+    byokModel.value = "qwen2.5:7b";
+  } else {
+    byokBaseUrl.value = "https://api.openai.com/v1";
+    byokModel.value = "gpt-4o-mini";
+  }
+}
+const saveByokConfig = () =>
+  run(() =>
+    saveSetting(byokAdvisor.value, "ui.byokAdvisor", {
+      provider: byokProvider.value,
+      baseUrl: byokBaseUrl.value.trim(),
+      model: byokModel.value.trim(),
+      apiKey: byokApiKey.value.trim(),
+    }),
+  );
 const skin = useSetting(snapshot, "ui.skin");
 const skinSettings = computed(() => normalizeAppearance(skin.value));
 const currentSkin = computed(() => skinSettings.value.id);
@@ -508,6 +545,104 @@ async function exportDiag() {
     </div>
   </section>
 
+  <section id="compliance-card" class="card">
+    <h2>安全合规分层（L0 / L1 / L2）</h2>
+    <p class="hint">
+      BAAA 绝不读取/写入游戏内存，绝不注入按键或鼠标操作，仅使用只读日志、内置目录与系统标准截图接口。以下按敏感度显式分层控制：
+    </p>
+    <div class="grid">
+      <label>L0 离线工具（零风险）</label>
+      <label class="check">
+        <input
+          type="checkbox"
+          :checked="compliance.l0OfflineTools"
+          @change="run(() => saveSetting(compliance, 'ui.compliance', { l0OfflineTools: ($event.target as HTMLInputElement).checked }))"
+        />
+        1.3.0 兵种目录/互见计算、22 张地形部署简报、本地日志/卡组体检、赛后复盘（默认开启，零画面捕获）
+      </label>
+
+      <label>L1 己方 HUD 战场副官</label>
+      <div class="col">
+        <label class="check">
+          <input
+            type="checkbox"
+            :checked="compliance.l1OwnHudAdjutant"
+            @change="run(() => saveSetting(compliance, 'ui.compliance', { l1OwnHudAdjutant: ($event.target as HTMLInputElement).checked }))"
+          />
+          开启单行战场副官（默认关闭；免责说明：仅读取己方顶栏计分与右下角己方在场战机油量/返航状态，绝不扫描敌方）
+        </label>
+        <div class="row">
+          <label class="check">
+            <input
+              type="checkbox"
+              :disabled="!compliance.l1OwnHudAdjutant"
+              :checked="compliance.l1SoundEnabled"
+              @change="run(() => saveSetting(compliance, 'ui.compliance', { l1SoundEnabled: ($event.target as HTMLInputElement).checked }))"
+            />
+            分级短提示音
+          </label>
+          <label class="check">
+            <input
+              type="checkbox"
+              :disabled="!compliance.l1OwnHudAdjutant"
+              :checked="compliance.l1VoiceEnabled"
+              @change="run(() => saveSetting(compliance, 'ui.compliance', { l1VoiceEnabled: ($event.target as HTMLInputElement).checked }))"
+            />
+            紧急语音播报（仅低油返航/突发重损）
+          </label>
+        </div>
+      </div>
+
+      <label>L2 敌方标记像素扫描</label>
+      <div class="col">
+        <label class="check">
+          <input
+            type="checkbox"
+            :checked="compliance.l2EnemyMarkerScan"
+            @change="run(() => saveSetting(compliance, 'ui.compliance', { l2EnemyMarkerScan: ($event.target as HTMLInputElement).checked }))"
+          />
+          启用敌机红标视觉扫描（默认关闭；未开启时底层绝不运行敌方画面扫描）
+        </label>
+        <span class="low-contrast">
+          ⚠ 联机强警示：此项属于屏幕敌方目标识别，虽不碰游戏内存，但在联机排位中仍可能触及第三方辅助灰色边界；建议仅在单机测试使用，开启风险由使用者自担。
+        </span>
+      </div>
+    </div>
+  </section>
+
+  <section id="byok-card" class="card">
+    <h2>首波出兵单 BYOK 顾问（可选，默认关闭）</h2>
+    <p class="hint">
+      关闭时「体检 &amp; 首波出兵」100% 走本地规则引擎（离线零延迟）。如需接入自有大模型（Gemini / OpenAI 兼容 / 本地 Ollama）结合地图锚点细化首波方案，可在此填写配置。所有模型输出均经 Rust 端 .dek 白名单、份数上限与预算硬校验，0 幻觉。
+    </p>
+    <div class="grid">
+      <label>启用 BYOK 顾问</label>
+      <label class="check">
+        <input
+          type="checkbox"
+          :checked="byokAdvisor.enabled"
+          @change="run(() => saveSetting(byokAdvisor, 'ui.byokAdvisor', { enabled: ($event.target as HTMLInputElement).checked }))"
+        />
+        生成首波出兵单时调用下方自带模型接口（密钥仅保存于本机配置）
+      </label>
+      <label for="byok-provider">接口协议</label>
+      <select id="byok-provider" v-model="byokProvider" @change="onByokProviderChange">
+        <option value="openai">OpenAI 兼容（OpenAI / DeepSeek / OpenRouter / vLLM）</option>
+        <option value="gemini">Google Gemini（generateContent）</option>
+        <option value="ollama">本地 Ollama（/api/chat，无需 Key）</option>
+      </select>
+      <label for="byok-url">Base URL</label>
+      <input id="byok-url" v-model="byokBaseUrl" type="text" placeholder="https://api.openai.com/v1" />
+      <label for="byok-model">模型名称</label>
+      <input id="byok-model" v-model="byokModel" type="text" placeholder="gpt-4o-mini / gemini-2.5-flash / qwen2.5:7b" />
+      <label for="byok-key">API Key</label>
+      <input id="byok-key" v-model="byokApiKey" type="password" autocomplete="off" :placeholder="byokProvider === 'ollama' ? '本地 Ollama 可留空' : '仅保存在本机配置文件'" />
+    </div>
+    <div class="row actions">
+      <button class="primary" type="button" @click="saveByokConfig">保存 BYOK 配置</button>
+    </div>
+  </section>
+
   <section id="hotkeys-card" class="card">
     <h2>快捷键</h2>
     <p class="hint">点击输入框后直接按下组合键即可录制（支持 Ctrl/Alt/Shift + 字母/数字/F1-F12）；按 Backspace 清空以禁用。</p>
@@ -729,6 +864,11 @@ input[type="number"]:focus-visible { outline: 2px solid var(--bax-accent); outli
   align-items: center;
   gap: 4px;
   margin-right: 12px;
+}
+
+.col {
+  display: grid;
+  gap: 6px;
 }
 
 .actions {

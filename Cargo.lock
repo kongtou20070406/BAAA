@@ -322,6 +322,7 @@ dependencies = [
  "bax-engine",
  "bax-store",
  "minisign-verify",
+ "reqwest 0.13.5",
  "rfd",
  "semver",
  "serde",

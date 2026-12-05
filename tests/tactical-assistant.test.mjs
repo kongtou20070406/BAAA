@@ -11,7 +11,18 @@ const vite = await createServer({
 });
 after(() => vite.close());
 
-const { buildMapBrief, EDGE_ETA_DISCLAIMER, formatEta, matchMapIndexEntry } = await vite.ssrLoadModule('/src/shared/map-brief.ts');
+const {
+  buildMapBrief,
+  EDGE_ETA_DISCLAIMER,
+  formatEta,
+  matchMapIndexEntry,
+  TERRAIN_CLASS,
+} = await vite.ssrLoadModule('/src/shared/map-brief.ts');
+const {
+  ADJUTANT_MIN_COOLDOWN_MS,
+  AdjutantEngine,
+  shouldAutoCollapseOpenerDrawer,
+} = await vite.ssrLoadModule('/src/shared/adjutant.ts');
 const {
   createManualTimer,
   createRadarPacer,
@@ -197,4 +208,223 @@ test('replay audit handles short-lived radar units (<15s) and launch-time spotte
   assert.equal(audit.radarSummary.togglesPerMin, null);
   assert.equal(audit.radarUnits[0].togglesPerMin, null);
   assert.equal(audit.visionSummary.visionGapDeaths, 0, '发射时被侦察点亮的长航时导弹不应误报为视野盲区阵亡');
+});
+
+test('map-brief computes 3 tactical anchors per objective, miniMap grid, and road+forest AA priority on flat maps', async () => {
+  const mapJson = JSON.parse(await readFile(new URL('../public/replay-maps/baltiisk/map.json', import.meta.url), 'utf8'));
+  const binBuf = await readFile(new URL('../public/replay-maps/baltiisk/terrain-heights.bin', import.meta.url));
+  const rawHeights = new Int16Array(binBuf.buffer, binBuf.byteOffset, binBuf.byteLength / 2);
+
+  // 合成一张覆盖全图的地物网格：平地为主，沿主要干道放道路+林缘，验证三类锚点与缩略图网格
+  const W = 300;
+  const H = 300;
+  const pixels = new Uint8Array(W * H).fill(TERRAIN_CLASS.open);
+  for (let r = 0; r < H; r++) {
+    for (let c = 0; c < W; c++) {
+      if (r % 25 === 0 || c % 25 === 0) pixels[r * W + c] = TERRAIN_CLASS.road;
+      else if ((r % 25 <= 4 || c % 25 <= 4) && (r + c) % 3 === 0) pixels[r * W + c] = TERRAIN_CLASS.forest;
+    }
+  }
+  const coverGrid = {
+    pixels,
+    width: W,
+    height: H,
+    sceneToPixel: [W / 9000, 0, H / 9000, H],
+  };
+
+  const brief = buildMapBrief(mapJson, rawHeights, coverGrid);
+  assert.equal(brief.hasCoverData, true);
+  assert.equal(brief.miniMap.cols, 88);
+  assert.equal(brief.miniMap.rows, 88);
+  assert.equal(brief.miniMap.elevNorm.length, 88 * 88);
+  assert.equal(brief.miniMap.cover.length, 88 * 88);
+  assert.ok(brief.anchors.length >= brief.objectives.length * 3, '每个排位点位应产出 ①侦察 / ②防空补给 / ③路网伏击 三类锚点');
+
+  for (const obj of brief.objectives) {
+    assert.ok(obj.outlineNorm.length >= 3);
+    const kinds = new Set(obj.anchors.map(a => a.kind));
+    assert.ok(kinds.has('recon'));
+    assert.ok(kinds.has('sam_supply'));
+    assert.ok(kinds.has('ambush'));
+    for (const a of obj.anchors) {
+      assert.ok(a.nx >= 0 && a.nx <= 1);
+      assert.ok(a.nz >= 0 && a.nz <= 1);
+      assert.ok(a.rationale.length > 6);
+    }
+  }
+
+  // 平坦图验证：防空/补给锚点优先选择贴路+林缘位，而非无道路孤立区域
+  const flatMap = {
+    scene: 'FlatTest',
+    size: [4000, 4000],
+    bounds: { xmin: 0, xmax: 4000, zmin: -4000, zmax: 0 },
+    objectives: [
+      { uid: 1, name: 'Alpha', outline: [[1900, -2100], [2100, -2100], [2100, -1900], [1900, -1900]] },
+    ],
+    layouts: { matchmaking: [1] },
+  };
+  const fw = 200;
+  const fh = 200;
+  const flatPixels = new Uint8Array(fw * fh).fill(TERRAIN_CLASS.open);
+  // 仅在东侧 x ≈ 2600（距点 ~600 wu）铺设道路+林带
+  for (let r = 60; r < 140; r++) {
+    for (let c = 128; c <= 134; c++) flatPixels[r * fw + c] = TERRAIN_CLASS.road;
+    for (let c = 122; c < 128; c++) flatPixels[r * fw + c] = TERRAIN_CLASS.forest;
+  }
+  const flatBrief = buildMapBrief(flatMap, null, {
+    pixels: flatPixels,
+    width: fw,
+    height: fh,
+    sceneToPixel: [fw / 4000, 0, fh / 4000, fh],
+  });
+  const samAnchor = flatBrief.anchors.find(a => a.kind === 'sam_supply');
+  assert.ok(samAnchor);
+  assert.match(samAnchor.coverTag, /贴路/);
+});
+
+test('L1 Battlefield Adjutant enforces priority, cooldown, aircraft-loss exclusion, and silence on stale HUD', () => {
+  const mkBattle = (over = {}) => ({
+    phase: 1,
+    remaining: 1800,
+    phaseRemaining: 300,
+    own: { conquest: 100, conquestRate: 1, conquestStars: 1, conquestStarsAtEnd: 1, conquestChange: null, destroyed: 200, killStars: 0 },
+    enemy: { conquest: 100, conquestRate: 1, conquestStars: 1, conquestStarsAtEnd: 1, conquestChange: null, destroyed: 200, killStars: 0 },
+    killLead: 0,
+    killNeed: 150,
+    killSpare: null,
+    alertWindow: false,
+    alerts: [],
+    staleSecs: 0,
+    ...over,
+  });
+
+  const engine = new AdjutantEngine();
+  const t0 = 500_000;
+
+  // 关闭开关或 HUD 遮挡推算（staleSecs > 0）必须严格静默
+  assert.equal(engine.evaluate({ nowMs: t0, enabled: false, matchPhase: 'inBattle', battle: mkBattle({ alertWindow: true, phaseRemaining: 90 }), air: null }, 'm1'), null);
+  assert.equal(engine.evaluate({ nowMs: t0, enabled: true, matchPhase: 'inBattle', battle: mkBattle({ alertWindow: true, phaseRemaining: 90, staleSecs: 4 }), air: null }, 'm1'), null);
+
+  // 已在返航的低油量战机不误报；未返航且油量 < 25% 最高优先级抢占终局姿态提醒
+  const airReturning = {
+    gameVersion: '1.3.0',
+    deck: null,
+    own: [],
+    airborneUnits: [{ cardKey: 'own:0', unitId: 169, name: 'Su-35S', hpPct: 90, fuelPct: 18, returning: true }],
+    namesKnown: true,
+    enemy: { country: null, intelReports: 0, spotted: 0, nukeSuspects: [], threats: [], players: [], timers: [] },
+  };
+  const postureOnly = engine.evaluate(
+    { nowMs: t0, enabled: true, matchPhase: 'inBattle', battle: mkBattle({ alertWindow: true, phaseRemaining: 90, alerts: ['limitLosses'] }), air: airReturning },
+    'm1',
+  );
+  assert.equal(postureOnly?.category, 'phase_posture');
+
+  const airCritical = {
+    ...airReturning,
+    airborneUnits: [{ cardKey: 'own:0', unitId: 169, name: 'Su-35S', hpPct: 90, fuelPct: 19, returning: false }],
+  };
+  const urgentFuel = engine.evaluate(
+    { nowMs: t0 + 1_000, enabled: true, matchPhase: 'inBattle', battle: mkBattle({ alertWindow: true, phaseRemaining: 89 }), air: airCritical },
+    'm1',
+  );
+  assert.equal(urgentFuel?.category, 'low_fuel');
+  assert.equal(urgentFuel?.tone, 'urgent');
+  assert.match(urgentFuel.text, /19%/);
+
+  // 25 秒冷却期内不重复刷屏低油量提醒
+  const afterExpire = engine.evaluate(
+    { nowMs: t0 + 12_000, enabled: true, matchPhase: 'inBattle', battle: mkBattle({ phaseRemaining: 78 }), air: airCritical },
+    'm1',
+  );
+  assert.equal(afterExpire, null);
+  const afterCooldown = engine.evaluate(
+    { nowMs: t0 + 1_000 + ADJUTANT_MIN_COOLDOWN_MS, enabled: true, matchPhase: 'inBattle', battle: mkBattle({ phaseRemaining: 60 }), air: airCritical },
+    'm1',
+  );
+  assert.equal(afterCooldown?.category, 'low_fuel');
+
+  // 10 秒滑窗突损 >= 220 排除已追踪的己方战机被击落（350 分），不误报地面侧翼突损
+  const e2 = new AdjutantEngine();
+  e2.evaluate({ nowMs: t0, enabled: true, matchPhase: 'inBattle', battle: mkBattle({ enemy: { ...mkBattle().enemy, destroyed: 400 } }), air: null }, 'm2');
+  const planeLostAir = {
+    gameVersion: '1.3.0',
+    deck: null,
+    own: [{
+      key: 'own:0', unitId: 169, name: 'Su-35S', country: 'Russia', cost: 350, unscathed: 60, outOfAmmo: 120, destroyed: 300, nuke: false, options: [], copies: 1, airborne: 0,
+      timers: [{ reason: 'destroyed', lostHp: 0, startedAt: t0 + 3_000, readyAt: t0 + 303_000, calibrated: true }],
+    }],
+    airborneUnits: [],
+    namesKnown: true,
+    enemy: { country: null, intelReports: 0, spotted: 0, nukeSuspects: [], threats: [], players: [], timers: [] },
+  };
+  const suppressedByPlane = e2.evaluate(
+    { nowMs: t0 + 4_000, enabled: true, matchPhase: 'inBattle', battle: mkBattle({ enemy: { ...mkBattle().enemy, destroyed: 750 } }), air: planeLostAir },
+    'm2',
+  );
+  assert.equal(suppressedByPlane, null, '已被追踪的己方 350 分战机击落不应误报地面侧翼突损');
+
+  const groundSpike = e2.evaluate(
+    { nowMs: t0 + 6_000, enabled: true, matchPhase: 'inBattle', battle: mkBattle({ enemy: { ...mkBattle().enemy, destroyed: 1050 } }), air: planeLostAir },
+    'm2',
+  );
+  assert.equal(groundSpike?.category, 'loss_spike');
+  assert.match(groundSpike.text, /300 分/);
+
+  assert.equal(shouldAutoCollapseOpenerDrawer('deployment', 'inBattle', 'threat-deck'), true);
+  assert.equal(shouldAutoCollapseOpenerDrawer('inBattle', 'inBattle', 'threat-deck'), false);
+});
+
+test('replay audit builds 30s efficiency timeline, pinpoints worst 3-min window and first heavy loss (>=200)', () => {
+  const scene = prepareScene({
+    format: 1,
+    match: 999125,
+    client: '1.3.0.1',
+    map: null,
+    mapName: 'TimelineArena',
+    duration: 420,
+    winner: 'bravo',
+    players: [
+      { id: 1, name: 'Self', team: 'alpha' },
+      { id: 2, name: 'Enemy', team: 'bravo' },
+    ],
+    hasRadarTelemetry: false,
+    units: [
+      // t=20 损失 80 分轻步兵（不算重损）
+      { id: 1, player: 1, unit: 57, kind: 'infantry', name: 'Mech. Riflemen', cost: 80, born: 0, end: 20, death: 20, track: [0, 0, 0, 0, 20, 0, 0, 0] },
+      // t=190 首次重损：380 分 T-14；t=230 再损 250 分 Pantsir -> 最亏 3 分钟落在包含 180..360s 窗口
+      { id: 2, player: 1, unit: 13, kind: 'tank', name: 'T-14 Armata', cost: 380, born: 0, end: 190, death: 190, track: [0, 0, 0, 0, 190, 0, 0, 0] },
+      { id: 3, player: 1, unit: 12, kind: 'airDefense', name: 'Pantsir S1', cost: 250, born: 0, end: 230, death: 230, track: [0, 0, 0, 0, 230, 0, 0, 0] },
+      // 敌方单位：t=40 被我击毁 180 分（前期净赚），主力存活
+      { id: 20, player: 2, unit: 15, kind: 'ifv', name: 'M2A2 Bradley', cost: 180, born: 0, end: 40, death: 40, track: [0, 100, 0, 0, 40, 100, 0, 0] },
+      { id: 21, player: 2, unit: 11, kind: 'artillery', name: 'M142 HIMARS', cost: 300, born: 0, end: null, death: null, track: [0, 2000, 0, 0, 420, 2000, 0, 0] },
+    ],
+    missiles: [],
+    shots: [],
+    ammo: {},
+    deaths: [
+      [20, 21, 1],
+      [40, 2, 20],
+      [190, 21, 2],
+      [230, 21, 3],
+    ],
+    control: [],
+  });
+
+  const audit = analyzeReplaySelfCoaching(scene, 1);
+  assert.equal(audit.efficiencyTimeline.length, 14); // 420 / 30 = 14 桶
+  assert.equal(audit.efficiencyTimeline[0].lossValue, 80);
+  assert.equal(audit.efficiencyTimeline[1].killValue, 180);
+
+  assert.ok(audit.firstHeavyLoss);
+  assert.equal(audit.firstHeavyLoss.unitId, 2);
+  assert.equal(audit.firstHeavyLoss.unitName, 'T-14 Armata');
+  assert.equal(audit.firstHeavyLoss.cost, 380);
+  assert.equal(audit.firstHeavyLoss.t, 190);
+
+  assert.ok(audit.worstThreeMinWindow);
+  assert.equal(audit.worstThreeMinWindow.lossValue, 630);
+  assert.equal(audit.worstThreeMinWindow.netValue, -630);
+  assert.equal(audit.worstThreeMinWindow.topLossUnitId, 2);
+  assert.equal(audit.worstThreeMinWindow.topLossT, 190);
 });

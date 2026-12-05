@@ -42,6 +42,12 @@ import PlayerRatingBadge from "../shared/PlayerRatingBadge.vue";
 import { usePlayerRatings } from "../shared/usePlayerRatings";
 import { displaySettings, placement, shown } from "../shared/player-display";
 import { OverlayAutomation } from "../shared/overlay-automation";
+import {
+  AdjutantEngine,
+  shouldAutoCollapseOpenerDrawer,
+  type AdjutantDirective,
+  type AdjutantTone,
+} from "../shared/adjutant";
 
 const snapshot = useSnapshot();
 const playerDisplay = computed(() => displaySettings(snapshot.value));
@@ -49,6 +55,7 @@ const preferencePlace = computed(() => placement(playerDisplay.value, "overlay",
 const status = useAppStatus();
 useSkin(snapshot);
 const appearance = useSetting(snapshot, "ui.overlay");
+const compliance = useSetting(snapshot, "ui.compliance");
 const now = useNow(250);
 
 const replay = computed(() => snapshot.value?.replay ?? null);
@@ -296,6 +303,92 @@ watch([hudCover, hudZoom], async () => { await nextTick(); relayout(); });
 // 空军计时：部署阶段和对局中显示。内容和计时都由外壳给出。
 const airStatus = useAir();
 const air = computed(() => appearance.value.airPredictionEnabled ? airStatus.value : null);
+
+// L1 己方 HUD 战场副官：显式开关控制，顶栏下方极薄半透明单行指令条（全穿透、绝不抢焦点、低置信静默）
+const adjutantEngine = new AdjutantEngine();
+const adjutantDirective = ref<AdjutantDirective | null>(null);
+let lastAdjutantAudioId = 0;
+let adjutantAudioCtx: AudioContext | null = null;
+let prevMatchPhase: string | null = null;
+
+function playAdjutantCue(tone: AdjutantTone) {
+  try {
+    const AudioCtor = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtor) return;
+    adjutantAudioCtx ??= new AudioCtor();
+    const ctx = adjutantAudioCtx;
+    if (ctx.state === "suspended") void ctx.resume();
+    const t0 = ctx.currentTime;
+    const pulses: [number, number, number][] = tone === "urgent"
+      ? [[0, 1080, 0.08], [0.11, 1360, 0.09]]
+      : tone === "warn"
+        ? [[0, 780, 0.09]]
+        : [[0, 620, 0.07]];
+    for (const [offset, freq, dur] of pulses) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = tone === "urgent" ? "triangle" : "sine";
+      osc.frequency.setValueAtTime(freq, t0 + offset);
+      gain.gain.setValueAtTime(0.0001, t0 + offset);
+      gain.gain.linearRampToValueAtTime(0.055, t0 + offset + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + offset + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(t0 + offset);
+      osc.stop(t0 + offset + dur + 0.02);
+    }
+  } catch {
+    // 无音频设备或环境不支持 Web Audio 时静默跳过
+  }
+}
+
+function speakAdjutantCue(text: string) {
+  try {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    const utt = new SpeechSynthesisUtterance(text);
+    utt.lang = "zh-CN";
+    utt.rate = 1.15;
+    utt.volume = 0.85;
+    synth.speak(utt);
+  } catch {
+    // 语音引擎不可用时静默跳过
+  }
+}
+
+watch([now, current, battle, airStatus, compliance], () => {
+  const m = current.value;
+  const nextPhase = m?.phase ?? null;
+  if (shouldAutoCollapseOpenerDrawer(prevMatchPhase, nextPhase, activeDrawer.value)) {
+    closeDrawer();
+  }
+  prevMatchPhase = nextPhase;
+
+  const matchKey = m ? `${m.matchId}:${m.discoveredAt}` : null;
+  const next = adjutantEngine.evaluate(
+    {
+      nowMs: now.value,
+      enabled: compliance.value.l1OwnHudAdjutant && !replay.value,
+      matchPhase: nextPhase,
+      battle: battle.value,
+      air: airStatus.value,
+    },
+    matchKey,
+  );
+  const changed = adjutantDirective.value?.id !== next?.id || (adjutantDirective.value == null) !== (next == null);
+  adjutantDirective.value = next;
+  if (next && next.id !== lastAdjutantAudioId) {
+    lastAdjutantAudioId = next.id;
+    if (compliance.value.l1SoundEnabled) playAdjutantCue(next.tone);
+    if (compliance.value.l1VoiceEnabled && (next.tone === "urgent" || next.tone === "warn")) {
+      speakAdjutantCue(next.voiceText);
+    }
+  }
+  if (changed) {
+    void nextTick().then(relayout);
+  }
+}, { immediate: true });
 const airBox = ref<HTMLElement | null>(null);
 const tacticalBox = ref<HTMLElement | null>(null);
 const drawerBox = ref<HTMLElement | null>(null);
@@ -933,6 +1026,12 @@ watch(appearance, () => requestAnimationFrame(relayout));
     <div v-if="failure || reportFailure" class="failure">{{ failure || reportFailure }}</div>
   </div>
 
+  <!-- L1 己方 HUD 战场副官：顶栏下方极薄半透明单行指令条（100% 鼠标穿透、不抢焦点、低置信自动静默） -->
+  <div v-if="adjutantDirective" class="adjutant-strip" :class="adjutantDirective.tone" role="status" aria-live="polite">
+    <span class="adjutant-pill">副官</span>
+    <span class="adjutant-text">{{ adjutantDirective.text }}</span>
+  </div>
+
   <!-- 开局核弹预警 + 阶段末尾提醒直接浮在黑框下方完全透明区：无底框、纯红闪烁、不发光、熄灭完全透明。
        己方战机就绪的浮字也在这里：己方颜色，带深色描边，闪三下后常亮到消失。 -->
   <div v-if="nukeOpeningAlert || floatingAlerts.length || readyNotes.length" class="floating-alerts" aria-live="polite">
@@ -949,6 +1048,41 @@ watch(appearance, () => requestAnimationFrame(relayout));
   display: flex;
   flex-direction: column;
 }
+.adjutant-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 3px;
+  padding: 2px 9px;
+  border-radius: var(--bax-radius-xs);
+  border-left: 3px solid var(--bax-accent);
+  background: rgb(14 18 24 / 0.72);
+  color: var(--bax-fg);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  user-select: none;
+}
+.adjutant-strip.urgent { border-left-color: var(--bax-bad); background: rgb(38 14 16 / 0.82); }
+.adjutant-strip.warn { border-left-color: var(--bax-warn); background: rgb(34 26 12 / 0.8); }
+.adjutant-strip.good { border-left-color: var(--bax-good); }
+.adjutant-pill {
+  padding: 0 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--bax-accent) 28%, transparent);
+  color: var(--bax-fg);
+  font-size: 10px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.adjutant-strip.urgent .adjutant-pill { background: color-mix(in srgb, var(--bax-bad) 42%, transparent); }
+.adjutant-strip.warn .adjutant-pill { background: color-mix(in srgb, var(--bax-warn) 38%, transparent); }
+.adjutant-text { overflow: hidden; text-overflow: ellipsis; }
 .floating-alerts {
   display: flex;
   flex-wrap: wrap;

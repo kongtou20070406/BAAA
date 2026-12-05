@@ -8,12 +8,14 @@ use std::time::{Duration, Instant};
 use bax_core::{MatchId, PlayerId, ReminderPreset, ReminderRule};
 use bax_engine::cooldowns::{self, DeckCooldownEstimate, DeckCooldownSource};
 use bax_engine::diag::{self, ExportOptions};
-use bax_engine::threat_brief::{self, SpecOption, ThreatBrief};
+use bax_engine::threat_brief::{
+    self, DeckHealthAudit, DeckWhitelistCard, OpenerPlan, OpenerPlanSource, SpecOption, ThreatBrief,
+};
 use bax_engine::unit_catalog::{self, SpottingQuery, SpottingResult, UnitSpec};
 use bax_engine::{
     CommandError, HistoryRow, ImportSummary, MatchReportView, PlayerDetail, PlayerHit, Snapshot,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, Window};
 
 use crate::app::{AppState, AppStatus, reveal_in_explorer, show_main_window};
@@ -1053,4 +1055,356 @@ pub fn get_threat_brief(
 #[tauri::command]
 pub fn get_ranked_reminder_presets() -> Vec<ReminderPreset> {
     bax_core::reminder::ranked_phase_presets()
+}
+
+fn collect_whitelist_cards(
+    full_deck: Option<&crate::air::deck::FullDeck>,
+    live_game_version: Option<&str>,
+) -> Vec<DeckWhitelistCard> {
+    let Some(deck) = full_deck else {
+        return Vec::new();
+    };
+    let cat = unit_catalog::catalog();
+    let mut out = Vec::with_capacity(deck.cards.len());
+    for card in &deck.cards {
+        let Ok(uid) = u32::try_from(card.unit_id) else {
+            continue;
+        };
+        let spec = cat.get(uid);
+        let is_aircraft = card.category == crate::air::deck::DeckCategory::Aircrafts;
+        let air_loadout = is_aircraft
+            .then(|| crate::air::model::loadout(card.unit_id, &card.option_ids))
+            .flatten();
+        let ground_cooldown = (!is_aircraft).then(|| {
+            cooldowns::ground_or_heli_death_cooldown(
+                card.unit_id,
+                &card.option_ids,
+                live_game_version,
+            )
+        });
+        let exact_1221_cost = ground_cooldown
+            .as_ref()
+            .filter(|g| g.source == DeckCooldownSource::Exact1221)
+            .and_then(|g| g.catalog_points);
+        let cost = air_loadout
+            .as_ref()
+            .map(|l| l.cost)
+            .or(exact_1221_cost)
+            .unwrap_or_else(|| spec.map_or(0, |s| s.cost.round() as i64));
+        let name = air_loadout
+            .as_ref()
+            .map(|l| l.name.clone())
+            .or_else(|| spec.map(|s| s.name.clone()))
+            .unwrap_or_else(|| format!("#{uid}"));
+        let is_sead = air_loadout.as_ref().is_some_and(has_sead_munitions);
+        let is_logistic = card.category == crate::air::deck::DeckCategory::Logistic;
+        out.push(DeckWhitelistCard {
+            unit_id: uid,
+            name,
+            count: card.count,
+            cost,
+            is_logistic,
+            is_sead,
+        });
+        if let Some(tid) = card.transport_id.and_then(|id| u32::try_from(id).ok()) {
+            let tspec = cat.get(tid);
+            out.push(DeckWhitelistCard {
+                unit_id: tid,
+                name: tspec
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| format!("#{tid}")),
+                count: card.transport_count.max(1),
+                cost: tspec.map_or(0, |s| s.cost.round() as i64),
+                is_logistic: false,
+                is_sead: false,
+            });
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub fn get_deck_health(state: State<'_, AppState>, deck_name: Option<String>) -> DeckHealthAudit {
+    let snapshot = state.engine.snapshot();
+    let (_, _, _, _, full_deck) = load_full_deck(&snapshot, deck_name);
+    let cards = collect_whitelist_cards(full_deck.as_ref(), snapshot.game_version.as_deref());
+    threat_brief::audit_deck_health(&cards)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ByokAdvisorConfig {
+    pub enabled: bool,
+    /// `"openai"` | `"gemini"` | `"ollama"`
+    pub provider: String,
+    pub base_url: String,
+    pub model: String,
+    #[serde(default)]
+    pub api_key: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenerAnchorContext {
+    pub objective: String,
+    pub kind: String,
+    pub rationale: String,
+}
+
+fn build_byok_prompt(
+    map_name: Option<&str>,
+    objectives: &[String],
+    anchors: &[OpenerAnchorContext],
+    enemy_spec_ids: &[u32],
+    whitelist: &[DeckWhitelistCard],
+    budget: i64,
+) -> String {
+    let enemy_summary = if enemy_spec_ids.is_empty() {
+        "未知（按常规排位 5v5 均衡开局防武直与装甲抢点）".to_owned()
+    } else {
+        let brief = threat_brief::build_threat_brief(enemy_spec_ids, &[]);
+        brief
+            .enemy_specs
+            .iter()
+            .map(|s| format!("{}({})", s.spec_name, s.tags.join("/")))
+            .collect::<Vec<_>>()
+            .join("、")
+    };
+    let anchor_lines: String = anchors
+        .iter()
+        .take(12)
+        .map(|a| format!("- {} [{}]: {}", a.objective, a.kind, a.rationale))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let whitelist_json: Vec<serde_json::Value> = whitelist
+        .iter()
+        .filter(|c| c.count > 0 && c.cost > 0)
+        .map(|c| {
+            serde_json::json!({
+                "unitId": c.unit_id,
+                "name": c.name,
+                "cost": c.cost,
+                "maxCount": c.count
+            })
+        })
+        .collect();
+    let whitelist_text = serde_json::to_string(&whitelist_json).unwrap_or_else(|_| "[]".to_owned());
+
+    format!(
+        "你是 Broken Arrow 5v5 战术参谋。请严格仅从以下己方 .dek 白名单中规划首波出兵单，总造价不得超过 {budget} 分，不得编造任何白名单之外的 unitId，每个单位 count 不得超过 maxCount。\n\
+地图：{}\n\
+排位点位：{}\n\
+敌方可能专精威胁：{enemy_summary}\n\
+地形关键锚点：\n{}\n\
+己方 .dek 可用单位白名单 JSON：{whitelist_text}\n\
+请只输出纯 JSON（不要输出多余解释），格式严格为：\n\
+{{\"summary\":\"一句话开局思路\",\"allocations\":[{{\"unitId\":123,\"count\":1,\"objective\":\"点位名\",\"role\":\"①侦察眼位/②反斜面防空/③咽喉伏击/补给\",\"reason\":\"简短战术理由\"}}]}}",
+        map_name.unwrap_or("未指定地图"),
+        if objectives.is_empty() {
+            "Alpha / Bravo".to_owned()
+        } else {
+            objectives.join("、")
+        },
+        if anchor_lines.is_empty() {
+            "（无锚点摘要）".to_owned()
+        } else {
+            anchor_lines
+        }
+    )
+}
+
+async fn request_byok_opener(cfg: &ByokAdvisorConfig, prompt: &str) -> Result<String, String> {
+    let base = cfg.base_url.trim().trim_end_matches('/');
+    if !(base.starts_with("http://") || base.starts_with("https://")) {
+        return Err("BYOK Base URL 须以 http:// 或 https:// 开头".to_owned());
+    }
+    let model = cfg.model.trim();
+    if model.is_empty() {
+        return Err("BYOK 模型名称为空".to_owned());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|e| format!("初始化 HTTP 客户端失败：{e}"))?;
+
+    let provider = cfg.provider.trim().to_ascii_lowercase();
+    if provider == "gemini" {
+        if cfg.api_key.trim().is_empty() {
+            return Err("Gemini 模式未配置 API Key".to_owned());
+        }
+        let endpoint = if base.contains(":generateContent") {
+            base.to_owned()
+        } else if base.ends_with("/models") {
+            format!("{base}/{model}:generateContent")
+        } else {
+            format!("{base}/v1beta/models/{model}:generateContent")
+        };
+        let body = serde_json::json!({
+            "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
+            "generationConfig": {
+                "temperature": 0.2,
+                "responseMimeType": "application/json"
+            }
+        });
+        let resp = client
+            .post(&endpoint)
+            .header("x-goog-api-key", cfg.api_key.trim())
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("Gemini 请求失败：{e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Gemini 返回 HTTP {}", resp.status().as_u16()));
+        }
+        let val: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Gemini 响应读取失败：{e}"))?;
+        val["candidates"][0]["content"]["parts"][0]["text"]
+            .as_str()
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| "Gemini 响应缺少文本内容".to_owned())
+    } else if provider == "ollama" {
+        let endpoint = if base.ends_with("/api/chat") {
+            base.to_owned()
+        } else {
+            format!("{base}/api/chat")
+        };
+        let body = serde_json::json!({
+            "model": model,
+            "stream": false,
+            "format": "json",
+            "messages": [
+                { "role": "system", "content": "你只输出严格合法的 JSON，不编造任何不在白名单中的 unitId。" },
+                { "role": "user", "content": prompt }
+            ]
+        });
+        let resp = client
+            .post(&endpoint)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("Ollama 请求失败：{e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Ollama 返回 HTTP {}", resp.status().as_u16()));
+        }
+        let val: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Ollama 响应读取失败：{e}"))?;
+        val["message"]["content"]
+            .as_str()
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| "Ollama 响应缺少 message.content".to_owned())
+    } else {
+        if cfg.api_key.trim().is_empty() {
+            return Err("OpenAI 兼容接口未配置 API Key".to_owned());
+        }
+        let endpoint = if base.ends_with("/chat/completions") {
+            base.to_owned()
+        } else {
+            format!("{base}/chat/completions")
+        };
+        let body = serde_json::json!({
+            "model": model,
+            "temperature": 0.2,
+            "response_format": { "type": "json_object" },
+            "messages": [
+                { "role": "system", "content": "你只输出严格合法的 JSON，不编造任何不在白名单中的 unitId。" },
+                { "role": "user", "content": prompt }
+            ]
+        });
+        let resp = client
+            .post(&endpoint)
+            .bearer_auth(cfg.api_key.trim())
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("BYOK 请求失败：{e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("BYOK 返回 HTTP {}", resp.status().as_u16()));
+        }
+        let val: serde_json::Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("BYOK 响应读取失败：{e}"))?;
+        val["choices"][0]["message"]["content"]
+            .as_str()
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| "BYOK 响应缺少 choices[0].message.content".to_owned())
+    }
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn generate_opener_plan(
+    state: State<'_, AppState>,
+    deck_name: Option<String>,
+    map_name: Option<String>,
+    objectives: Vec<String>,
+    anchors: Vec<OpenerAnchorContext>,
+    enemy_spec_ids: Vec<u32>,
+    budget: Option<i64>,
+    byok: Option<ByokAdvisorConfig>,
+) -> Result<OpenerPlan, String> {
+    let snapshot = state.engine.snapshot();
+    let (_, _, _, _, full_deck) = load_full_deck(&snapshot, deck_name);
+    let cards = collect_whitelist_cards(full_deck.as_ref(), snapshot.game_version.as_deref());
+    let budget = budget.unwrap_or(1000).clamp(200, 3000);
+
+    let Some(cfg) = byok.filter(|c| c.enabled) else {
+        return Ok(threat_brief::build_rule_based_opener_plan(
+            &cards,
+            &objectives,
+            budget,
+        ));
+    };
+    if cards.is_empty() {
+        return Ok(threat_brief::build_rule_based_opener_plan(
+            &cards,
+            &objectives,
+            budget,
+        ));
+    }
+
+    let prompt = build_byok_prompt(
+        map_name.as_deref(),
+        &objectives,
+        &anchors,
+        &enemy_spec_ids,
+        &cards,
+        budget,
+    );
+    let plan = match request_byok_opener(&cfg, &prompt).await {
+        Ok(raw_text) => match threat_brief::parse_byok_opener_json(&raw_text) {
+            Ok((summary, raw_items)) => threat_brief::validate_byok_opener_plan(
+                &raw_items,
+                &cards,
+                &objectives,
+                budget,
+                summary,
+            ),
+            Err(err) => {
+                tracing::warn!(provider = %cfg.provider, error = %err, "BYOK 出兵 JSON 解析失败，回退本地规则");
+                let mut fallback =
+                    threat_brief::build_rule_based_opener_plan(&cards, &objectives, budget);
+                fallback.source = OpenerPlanSource::ByokFallback;
+                fallback
+                    .warnings
+                    .push(format!("{err}，已自动回退本地规则出兵单"));
+                fallback
+            }
+        },
+        Err(err) => {
+            tracing::warn!(provider = %cfg.provider, error = %err, "BYOK 请求失败，回退本地规则");
+            let mut fallback =
+                threat_brief::build_rule_based_opener_plan(&cards, &objectives, budget);
+            fallback.source = OpenerPlanSource::ByokFallback;
+            fallback
+                .warnings
+                .push(format!("{err}，已自动回退本地规则出兵单"));
+            fallback
+        }
+    };
+    Ok(plan)
 }

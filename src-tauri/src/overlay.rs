@@ -31,6 +31,8 @@ pub const WINDOW_KEY: &str = "ui.overlay.window";
 const ALERTS_KEY: &str = "ui.alerts";
 /// 悬浮窗设置，外壳读取的字段见 `Appearance`。
 const APPEARANCE_KEY: &str = "ui.overlay";
+/// 安全合规分层开关（L0 / L1 / L2），默认值与 `src/shared/settings.ts` 保持一致。
+const COMPLIANCE_KEY: &str = "ui.compliance";
 /// 拖动松手后离工作区边缘多近就贴过去，逻辑像素。与原型相同。
 const SNAP_DISTANCE: f64 = 18.0;
 /// 移动停下多久后看是否松手、是否贴边。
@@ -87,6 +89,29 @@ impl Default for Appearance {
             snap_edges: true,
             cover_top_hud: true,
             air_prediction_enabled: false,
+        }
+    }
+}
+
+/// `ui.compliance` 里外壳要读的分层开关。L1 与 L2 默认全部关闭，须用户显式开启。
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ComplianceSettings {
+    l0_offline_tools: bool,
+    l1_own_hud_adjutant: bool,
+    l1_sound_enabled: bool,
+    l1_voice_enabled: bool,
+    l2_enemy_marker_scan: bool,
+}
+
+impl Default for ComplianceSettings {
+    fn default() -> Self {
+        ComplianceSettings {
+            l0_offline_tools: true,
+            l1_own_hud_adjutant: false,
+            l1_sound_enabled: true,
+            l1_voice_enabled: false,
+            l2_enemy_marker_scan: false,
         }
     }
 }
@@ -670,6 +695,16 @@ pub fn air_prediction_enabled(app: &AppHandle) -> bool {
     read::<Appearance>(&snapshot.ui, APPEARANCE_KEY).air_prediction_enabled
 }
 
+pub fn l1_adjutant_enabled(app: &AppHandle) -> bool {
+    let snapshot = app.state::<AppState>().engine.snapshot();
+    read::<ComplianceSettings>(&snapshot.ui, COMPLIANCE_KEY).l1_own_hud_adjutant
+}
+
+pub fn l2_enemy_scan_enabled(app: &AppHandle) -> bool {
+    let snapshot = app.state::<AppState>().engine.snapshot();
+    read::<ComplianceSettings>(&snapshot.ui, COMPLIANCE_KEY).l2_enemy_marker_scan
+}
+
 pub fn get_cover(app: &AppHandle) -> HudCover {
     app.try_state::<OverlayState>()
         .and_then(|s| s.cover_view.lock().ok().map(|v| *v))
@@ -929,5 +964,21 @@ mod appearance_tests {
             serde_json::json!({ "airPredictionEnabled": true }),
         );
         assert!(read::<Appearance>(&ui, APPEARANCE_KEY).air_prediction_enabled);
+    }
+
+    #[test]
+    fn compliance_defaults_keep_l1_and_l2_disabled() {
+        let mut ui = BTreeMap::new();
+        let def = read::<ComplianceSettings>(&ui, COMPLIANCE_KEY);
+        assert!(def.l0_offline_tools);
+        assert!(!def.l1_own_hud_adjutant);
+        assert!(!def.l2_enemy_marker_scan);
+        ui.insert(
+            COMPLIANCE_KEY.into(),
+            serde_json::json!({ "l1OwnHudAdjutant": true }),
+        );
+        let l1_only = read::<ComplianceSettings>(&ui, COMPLIANCE_KEY);
+        assert!(l1_only.l1_own_hud_adjutant);
+        assert!(!l1_only.l2_enemy_marker_scan);
     }
 }

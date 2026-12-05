@@ -1,14 +1,18 @@
 <script setup lang="ts">
-// 地图战术速查卡：读取内置 22 张地图的排位点位布局、高程起伏、点位间距离与显式标注「地图边缘估算下界」的各兵种到点 ETA。
-import { computed, onMounted, ref, watch } from "vue";
+// 地图战术速查卡：读取内置 22 张地图的排位点位布局、同向 2D 简报部署底图（地形起伏+林地/道路/水体+三类战术锚点①②③）、
+// 高程起伏、点位间距离与显式标注「地图边缘估算下界」的各兵种到点 ETA。
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 
 import {
   fetchMapIndex,
   formatEta,
   loadMapBrief,
   matchMapIndexEntry,
+  TERRAIN_CLASS,
+  type AnchorKind,
   type MapBrief,
   type MapIndexItem,
+  type ObjectiveAnchor,
 } from "./map-brief";
 import { errorText } from "./engine";
 
@@ -25,7 +29,116 @@ const manualOverride = ref(false);
 const brief = ref<MapBrief | null>(null);
 const loading = ref(false);
 const failure = ref<string | null>(null);
+const canvasRef = ref<HTMLCanvasElement | null>(null);
+
+const selectedObjectiveUid = ref<number | null>(null);
+const selectedAnchorId = ref<string | null>(null);
+const visibleKinds = ref<Record<AnchorKind, boolean>>({
+  recon: true,
+  sam_supply: true,
+  ambush: true,
+});
+
 const isLiveMatchMap = computed(() => matchedSlug.value != null && selectedSlug.value === matchedSlug.value);
+
+const displayedAnchors = computed<ObjectiveAnchor[]>(() => {
+  const b = brief.value;
+  if (!b) return [];
+  return b.anchors.filter((a) => {
+    if (!visibleKinds.value[a.kind]) return false;
+    if (selectedObjectiveUid.value != null && a.objectiveUid !== selectedObjectiveUid.value) return false;
+    return true;
+  });
+});
+
+const activeAnchor = computed<ObjectiveAnchor | null>(() => {
+  const list = displayedAnchors.value;
+  if (!list.length) return null;
+  if (selectedAnchorId.value) {
+    const found = list.find(a => a.id === selectedAnchorId.value);
+    if (found) return found;
+  }
+  return list[0];
+});
+
+function toggleKind(kind: AnchorKind) {
+  visibleKinds.value = { ...visibleKinds.value, [kind]: !visibleKinds.value[kind] };
+}
+
+function selectObjective(uid: number | null) {
+  selectedObjectiveUid.value = selectedObjectiveUid.value === uid ? null : uid;
+  if (selectedObjectiveUid.value != null) {
+    const first = displayedAnchors.value[0];
+    selectedAnchorId.value = first?.id ?? null;
+  }
+}
+
+function selectAnchor(anchor: ObjectiveAnchor) {
+  selectedAnchorId.value = anchor.id;
+}
+
+function outlinePointsAttr(outlineNorm: [number, number][]): string {
+  return outlineNorm.map(([nx, nz]) => `${(nx * 100).toFixed(2)},${(nz * 100).toFixed(2)}`).join(" ");
+}
+
+function drawMiniMap() {
+  const canvas = canvasRef.value;
+  const grid = brief.value?.miniMap;
+  if (!canvas || !grid) return;
+  const { cols, rows, elevNorm, cover } = grid;
+  canvas.width = cols;
+  canvas.height = rows;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const img = ctx.createImageData(cols, rows);
+  const data = img.data;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const i = r * cols + c;
+      const e = elevNorm[i] ?? 0.5;
+      // 简明西北光照微浮雕（与 3D 简报图视觉方向一致）
+      const eL = c > 0 ? (elevNorm[i - 1] ?? e) : e;
+      const eT = r > 0 ? (elevNorm[i - cols] ?? e) : e;
+      const shade = Math.max(-0.22, Math.min(0.22, ((e - eL) + (e - eT)) * 1.4));
+      const cls = cover[i] ?? TERRAIN_CLASS.open;
+
+      let red: number;
+      let green: number;
+      let blue: number;
+      if (cls === TERRAIN_CLASS.water) {
+        red = 30;
+        green = 56;
+        blue = 84;
+      } else if (cls === TERRAIN_CLASS.road || cls === TERRAIN_CLASS.runway) {
+        red = 158;
+        green = 142;
+        blue = 112;
+      } else if (cls === TERRAIN_CLASS.built) {
+        red = 122;
+        green = 112;
+        blue = 104;
+      } else if (cls === TERRAIN_CLASS.forest) {
+        red = 50 + e * 26;
+        green = 84 + e * 34;
+        blue = 56 + e * 18;
+      } else {
+        // 平地/高地：低处偏暗灰绿，高处偏明亮卡其，直观区分制高点
+        red = 74 + e * 56;
+        green = 82 + e * 52;
+        blue = 68 + e * 34;
+      }
+
+      const mul = cls === TERRAIN_CLASS.water ? 1 : 1 + shade;
+      const o = i * 4;
+      data[o] = Math.max(0, Math.min(255, Math.round(red * mul)));
+      data[o + 1] = Math.max(0, Math.min(255, Math.round(green * mul)));
+      data[o + 2] = Math.max(0, Math.min(255, Math.round(blue * mul)));
+      data[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
 
 async function loadSelected(slug: string) {
   if (!slug) {
@@ -36,6 +149,10 @@ async function loadSelected(slug: string) {
   failure.value = null;
   try {
     brief.value = await loadMapBrief(slug, mapsBase);
+    selectedObjectiveUid.value = null;
+    selectedAnchorId.value = brief.value.anchors[0]?.id ?? null;
+    await nextTick();
+    drawMiniMap();
   } catch (error) {
     failure.value = errorText(error);
   } finally {
@@ -80,6 +197,9 @@ watch(() => props.mapName, () => {
 watch(selectedSlug, (slug) => {
   void loadSelected(slug);
 });
+watch([brief, canvasRef], () => {
+  drawMiniMap();
+});
 </script>
 
 <template>
@@ -101,18 +221,110 @@ watch(selectedSlug, (slug) => {
     </div>
 
     <p v-if="failure" class="error">{{ failure }}</p>
-    <p v-else-if="loading" class="hint">正在读取地图点位与地形高程…</p>
+    <p v-else-if="loading" class="hint">正在读取地图点位、地形高程与地物覆盖…</p>
 
     <template v-else-if="brief">
       <div class="disclaimer">{{ brief.etaDisclaimer }}</div>
 
+      <!-- 同向 2D 简报部署底图 + 三类编号战术锚点（① 侦察眼位 / ② 反斜面防空补给 / ③ 路网咽喉伏击） -->
+      <div class="deploy-layout">
+        <div class="minimap-panel">
+          <div class="minimap-bar">
+            <span class="compass">N ↑ 同向简报图</span>
+            <div class="kind-toggles">
+              <button type="button" class="k-btn recon" :class="{ off: !visibleKinds.recon }" @click="toggleKind('recon')">① 侦察</button>
+              <button type="button" class="k-btn sam" :class="{ off: !visibleKinds.sam_supply }" @click="toggleKind('sam_supply')">② 防空/补给</button>
+              <button type="button" class="k-btn ambush" :class="{ off: !visibleKinds.ambush }" @click="toggleKind('ambush')">③ 伏击</button>
+            </div>
+          </div>
+
+          <div class="minimap-stage" :style="{ aspectRatio: `${brief.sizeKm[0]} / ${brief.sizeKm[1]}` }">
+            <canvas ref="canvasRef" class="minimap-canvas" />
+            <svg class="minimap-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+              <g v-for="o in brief.objectives" :key="o.uid" class="svg-obj" :class="{ selected: selectedObjectiveUid === o.uid }" @click="selectObjective(o.uid)">
+                <polygon
+                  v-if="o.outlineNorm.length >= 3"
+                  :points="outlinePointsAttr(o.outlineNorm)"
+                  class="obj-poly"
+                />
+                <circle v-else :cx="o.nx * 100" :cy="o.nz * 100" r="2.2" class="obj-poly" />
+              </g>
+            </svg>
+            <!-- 点位名与编号锚点使用 HTML 绝对定位保持清晰无拉伸 -->
+            <button
+              v-for="o in brief.objectives"
+              :key="`lbl-${o.uid}`"
+              type="button"
+              class="obj-tag"
+              :class="{ selected: selectedObjectiveUid === o.uid }"
+              :style="{ left: `${o.nx * 100}%`, top: `${o.nz * 100}%` }"
+              :title="`点击仅看 ${o.name} 周边 3 类战术点位`"
+              @click="selectObjective(o.uid)"
+            >{{ o.name }}</button>
+            <button
+              v-for="a in displayedAnchors"
+              :key="a.id"
+              type="button"
+              class="anchor-pin"
+              :class="[a.kind, { active: activeAnchor?.id === a.id }]"
+              :style="{ left: `${a.nx * 100}%`, top: `${a.nz * 100}%` }"
+              :title="`${a.objectiveName} ${a.badge}${a.label}：${a.rationale}`"
+              @click.stop="selectAnchor(a)"
+            >{{ a.badge }}</button>
+          </div>
+
+          <div class="obj-filter-row">
+            <button type="button" class="f-pill" :class="{ active: selectedObjectiveUid === null }" @click="selectedObjectiveUid = null">全图点位</button>
+            <button
+              v-for="o in brief.objectives"
+              :key="`f-${o.uid}`"
+              type="button"
+              class="f-pill"
+              :class="{ active: selectedObjectiveUid === o.uid }"
+              @click="selectObjective(o.uid)"
+            >{{ o.name }}</button>
+          </div>
+        </div>
+
+        <div class="anchor-inspector">
+          <div v-if="activeAnchor" class="anchor-detail" :class="activeAnchor.kind">
+            <div class="ad-head">
+              <span class="ad-badge" :class="activeAnchor.kind">{{ activeAnchor.badge }} {{ activeAnchor.label }}</span>
+              <strong>{{ activeAnchor.objectiveName }}</strong>
+              <span class="meta num">距点 {{ activeAnchor.distFromObjM }}m</span>
+              <span v-if="activeAnchor.elevationM != null" class="meta num">
+                高程 {{ activeAnchor.elevationM }}m<template v-if="activeAnchor.deltaElevM != null"> ({{ activeAnchor.deltaElevM >= 0 ? '+' : '' }}{{ activeAnchor.deltaElevM }}m)</template>
+              </span>
+            </div>
+            <div class="ad-reason">{{ activeAnchor.rationale }}</div>
+          </div>
+
+          <div class="anchor-list">
+            <button
+              v-for="a in displayedAnchors"
+              :key="`row-${a.id}`"
+              type="button"
+              class="anchor-row"
+              :class="[a.kind, { active: activeAnchor?.id === a.id }]"
+              @click="selectAnchor(a)"
+            >
+              <span class="ar-badge" :class="a.kind">{{ a.badge }}</span>
+              <strong>{{ a.objectiveName }}</strong>
+              <span class="ar-cover">{{ a.coverTag }}</span>
+              <span class="ar-dist num">{{ a.distFromObjM }}m</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div v-if="brief.elevationSummary" class="elev-strip">
         <span v-if="brief.elevationSummary.highestObjective">制高点：<b>{{ brief.elevationSummary.highestObjective }}</b></span>
         <span v-if="brief.elevationSummary.lowestObjective">低点：<b>{{ brief.elevationSummary.lowestObjective }}</b></span>
+        <span class="meta">{{ brief.hasCoverData ? '已加载 3m 地物分类（林缘/道路/建筑/水体）' : '仅高程网格（无地物分类图）' }}</span>
       </div>
 
       <div v-if="compact" class="compact-list">
-        <div v-for="o in brief.objectives" :key="o.uid" class="obj-card">
+        <div v-for="o in brief.objectives" :key="o.uid" class="obj-card" :class="{ selected: selectedObjectiveUid === o.uid }" @click="selectObjective(o.uid)">
           <div class="obj-card-top">
             <strong>{{ o.name }}</strong>
             <span class="num">
@@ -142,7 +354,7 @@ watch(selectedSlug, (slug) => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="o in brief.objectives" :key="o.uid">
+            <tr v-for="o in brief.objectives" :key="o.uid" :class="{ selected: selectedObjectiveUid === o.uid }" @click="selectObjective(o.uid)">
               <td class="left"><strong>{{ o.name }}</strong></td>
               <td class="num">
                 <template v-if="o.elevationM != null">{{ o.elevationM }}m</template>
@@ -205,7 +417,204 @@ watch(selectedSlug, (slug) => {
   font-size: 10px;
   cursor: pointer;
 }
-.compact-list { display: grid; gap: 4px; max-height: 185px; overflow-y: auto; }
+.deploy-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 320px) minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+.map-brief.compact .deploy-layout {
+  grid-template-columns: 1fr;
+}
+.minimap-panel {
+  display: grid;
+  gap: 4px;
+}
+.minimap-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.compass {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--bax-soft);
+  letter-spacing: 0.04em;
+}
+.kind-toggles { display: flex; flex-wrap: wrap; gap: 3px; }
+.k-btn {
+  padding: 1px 5px;
+  border: 1px solid var(--bax-border);
+  border-radius: 3px;
+  background: var(--bax-surface-2);
+  color: var(--bax-fg);
+  font-size: 10px;
+  cursor: pointer;
+}
+.k-btn.recon { border-color: color-mix(in srgb, var(--bax-good) 65%, var(--bax-border)); color: var(--bax-good); }
+.k-btn.sam { border-color: color-mix(in srgb, var(--bax-accent) 65%, var(--bax-border)); color: var(--bax-accent); }
+.k-btn.ambush { border-color: color-mix(in srgb, var(--bax-warn) 65%, var(--bax-border)); color: var(--bax-warn); }
+.k-btn.off { opacity: 0.4; border-color: var(--bax-border); color: var(--bax-muted); }
+.minimap-stage {
+  position: relative;
+  width: 100%;
+  max-height: 290px;
+  border: 1px solid var(--bax-border);
+  border-radius: var(--bax-radius-xs);
+  overflow: hidden;
+  background: var(--bax-surface-2);
+}
+.map-brief.compact .minimap-stage { max-height: 210px; }
+.minimap-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: auto;
+}
+.minimap-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.obj-poly {
+  fill: color-mix(in srgb, var(--bax-accent) 20%, transparent);
+  stroke: var(--bax-fg);
+  stroke-width: 0.45;
+  stroke-opacity: 0.78;
+}
+.svg-obj.selected .obj-poly {
+  fill: color-mix(in srgb, var(--bax-accent) 40%, transparent);
+  stroke: var(--bax-accent);
+  stroke-width: 0.9;
+  stroke-opacity: 1;
+}
+.obj-tag {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 0 3px;
+  border: 1px solid color-mix(in srgb, var(--bax-border) 80%, transparent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--bax-surface) 84%, transparent);
+  color: var(--bax-fg);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+  z-index: 2;
+}
+.obj-tag.selected {
+  border-color: var(--bax-accent);
+  background: var(--bax-accent);
+  color: var(--bax-on-accent);
+}
+.anchor-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 99px;
+  border: 1px solid var(--bax-fg);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  cursor: pointer;
+  z-index: 3;
+  box-shadow: 0 1px 4px #0008;
+}
+.anchor-pin.recon { background: var(--bax-good); color: #0b1116; }
+.anchor-pin.sam_supply { background: var(--bax-accent); color: var(--bax-on-accent); }
+.anchor-pin.ambush { background: var(--bax-warn); color: #111; }
+.anchor-pin.active {
+  transform: translate(-50%, -50%) scale(1.25);
+  outline: 2px solid var(--bax-fg);
+  z-index: 4;
+}
+.obj-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.f-pill {
+  padding: 1px 5px;
+  border: 1px solid var(--bax-border);
+  border-radius: 3px;
+  background: var(--bax-surface-2);
+  color: var(--bax-soft);
+  font-size: 10px;
+  cursor: pointer;
+}
+.f-pill.active {
+  border-color: var(--bax-accent);
+  color: var(--bax-fg);
+  font-weight: 600;
+}
+.anchor-inspector {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.anchor-detail {
+  padding: 6px 8px;
+  border: 1px solid var(--bax-border);
+  border-left: 3px solid var(--bax-accent);
+  border-radius: var(--bax-radius-xs);
+  background: var(--bax-surface-2);
+  display: grid;
+  gap: 3px;
+}
+.anchor-detail.recon { border-left-color: var(--bax-good); }
+.anchor-detail.sam_supply { border-left-color: var(--bax-accent); }
+.anchor-detail.ambush { border-left-color: var(--bax-warn); }
+.ad-head { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.ad-badge {
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+}
+.ad-badge.recon { background: color-mix(in srgb, var(--bax-good) 22%, transparent); color: var(--bax-good); }
+.ad-badge.sam_supply { background: color-mix(in srgb, var(--bax-accent) 22%, transparent); color: var(--bax-accent); }
+.ad-badge.ambush { background: color-mix(in srgb, var(--bax-warn) 22%, transparent); color: var(--bax-warn); }
+.ad-reason { font-size: 11px; color: var(--bax-fg); line-height: 1.4; }
+.anchor-list {
+  display: grid;
+  gap: 3px;
+  max-height: 205px;
+  overflow-y: auto;
+}
+.map-brief.compact .anchor-list { max-height: 120px; }
+.anchor-row {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border: 1px solid var(--bax-border);
+  border-radius: var(--bax-radius-xs);
+  background: var(--bax-surface-2);
+  color: var(--bax-fg);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.anchor-row.active {
+  border-color: var(--bax-accent);
+  background: color-mix(in srgb, var(--bax-accent) 12%, var(--bax-surface-2));
+}
+.ar-badge { font-weight: 700; font-size: 11px; }
+.ar-badge.recon { color: var(--bax-good); }
+.ar-badge.sam_supply { color: var(--bax-accent); }
+.ar-badge.ambush { color: var(--bax-warn); }
+.ar-cover { color: var(--bax-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-dist { color: var(--bax-muted); font-size: 10px; }
+
+.compact-list { display: grid; gap: 4px; max-height: 145px; overflow-y: auto; }
 .obj-card {
   padding: 4px 6px;
   border: 1px solid var(--bax-border);
@@ -213,7 +622,9 @@ watch(selectedSlug, (slug) => {
   background: var(--bax-surface-2);
   display: grid;
   gap: 2px;
+  cursor: pointer;
 }
+.obj-card.selected { border-color: var(--bax-accent); }
 .obj-card-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
 .obj-card-sub { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 10px; color: var(--bax-soft); }
 .disclaimer {
@@ -226,9 +637,10 @@ watch(selectedSlug, (slug) => {
 }
 .elev-strip { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 11px; color: var(--bax-soft); }
 .elev-strip b { color: var(--bax-fg); }
-.table-wrap { overflow-x: auto; max-height: 220px; overflow-y: auto; }
-.map-brief.compact .table-wrap { max-height: 175px; }
+.table-wrap { overflow-x: auto; max-height: 200px; overflow-y: auto; }
 .obj-table { width: 100%; border-collapse: collapse; }
+.obj-table tbody tr { cursor: pointer; }
+.obj-table tbody tr.selected { background: color-mix(in srgb, var(--bax-accent) 12%, transparent); }
 .obj-table th, .obj-table td {
   padding: 4px 6px;
   border-bottom: 1px solid var(--bax-border);

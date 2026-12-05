@@ -743,6 +743,7 @@ mod tests {
                     Sighted {
                         card,
                         hp: plane.hp,
+                        fuel: plane.fuel,
                         returning: plane.returning,
                     }
                 })

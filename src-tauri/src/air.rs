@@ -31,6 +31,7 @@ pub struct AirStatus {
     pub game_version: String,
     pub deck: Option<String>,
     pub own: Vec<tracker::Card>,
+    pub airborne_units: Vec<tracker::AirborneUnit>,
     pub names_known: bool,
     pub enemy: EnemyStatus,
 }
@@ -79,6 +80,7 @@ impl AirState {
             game_version: model::game_version().to_owned(),
             deck: inner.deck.clone(),
             own: inner.tracker.view(),
+            airborne_units: inner.tracker.airborne_units(),
             names_known: !inner.names.is_empty(),
             enemy: inner.enemy.status(),
         }
@@ -156,7 +158,12 @@ pub fn observe_frame(app: &AppHandle, frame: &screen::Frame<'_>) {
     };
     let tab = screen::fighter_tab(frame);
     let planes = screen::airborne(frame);
-    let enemy_scan = screen::enemy_air_markers(frame);
+    // L2 严控门禁：未显式开启 L2 敌方标记扫描开关时，绝不执行敌机红标像素扫描。
+    let enemy_scan = if crate::overlay::l2_enemy_scan_enabled(app) {
+        screen::enemy_air_markers(frame)
+    } else {
+        screen::EnemyAirScan::default()
+    };
     let now = now_ms();
     let mut cache_to_save: Option<(PathBuf, BTreeMap<i64, Vec<screen::Glyphs>>)> = None;
 
@@ -192,17 +199,18 @@ pub fn observe_frame(app: &AppHandle, frame: &screen::Frame<'_>) {
             .map(|plane| tracker::Sighted {
                 card: inner.names.identify(&plane.name),
                 hp: plane.hp,
+                fuel: plane.fuel,
                 returning: plane.returning,
             })
             .collect();
-        let before: u32 = inner.tracker.view().iter().map(|c| c.airborne).sum();
+        let before_units = inner.tracker.airborne_units();
         let left = inner.tracker.observe_air(&seen, now);
-        let after: u32 = inner.tracker.view().iter().map(|c| c.airborne).sum();
+        let after_units = inner.tracker.airborne_units();
         Some((
             learned,
             calibrated,
             left,
-            before != after,
+            before_units != after_units,
             enemy_scan_changed,
         ))
     });

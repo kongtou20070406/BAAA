@@ -66,9 +66,23 @@ pub struct Card {
 pub struct Sighted {
     /// 认出来是卡组里的第几张战机卡；机名没认出来时为 `None`。
     pub card: Option<usize>,
-    /// 血量比例。
+    /// 血量比例（0.0..=1.0）。
     pub hp: f32,
+    /// 剩余燃油比例（0.0..=1.0）。
+    pub fuel: f32,
     /// 小卡上有返航箭头。
+    pub returning: bool,
+}
+
+/// 供前端 L1 战场副官消费的在场己方战机实时摘要（仅含己方 HUD 血量/油量/返航状态）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AirborneUnit {
+    pub card_key: String,
+    pub unit_id: i64,
+    pub name: String,
+    pub hp_pct: u8,
+    pub fuel_pct: u8,
     pub returning: bool,
 }
 
@@ -76,6 +90,9 @@ pub struct Sighted {
 struct Flight {
     card: usize,
     hp: f32,
+    fuel: f32,
+    /// 最近一帧是否显示返航箭头。
+    returning_now: bool,
     /// 连续看到的次数。
     seen: u32,
     /// 其中带返航箭头的次数。
@@ -255,17 +272,19 @@ impl Tracker {
         let unsure = seen.iter().any(|s| s.card.is_none()) && seen.len() >= confirmed_flights;
         let mut gone: Vec<Flight> = Vec::new();
         for card in 0..self.own.len() {
-            let mut hps: Vec<(f32, bool)> = seen
+            let mut readings: Vec<(f32, f32, bool)> = seen
                 .iter()
                 .filter(|s| s.card == Some(card))
-                .map(|s| (s.hp, s.returning))
+                .map(|s| (s.hp, s.fuel, s.returning))
                 .collect();
             let mut kept = Vec::new();
             for mut flight in std::mem::take(&mut self.flights) {
                 if flight.card != card {
                     kept.push(flight);
-                } else if let Some((hp, returning)) = hps.pop() {
+                } else if let Some((hp, fuel, returning)) = readings.pop() {
                     flight.hp = hp;
+                    flight.fuel = fuel;
+                    flight.returning_now = returning;
                     flight.seen += 1;
                     flight.returning += u32::from(returning);
                     flight.misses = 0;
@@ -281,9 +300,11 @@ impl Tracker {
                     }
                 }
             }
-            kept.extend(hps.into_iter().map(|(hp, returning)| Flight {
+            kept.extend(readings.into_iter().map(|(hp, fuel, returning)| Flight {
                 card,
                 hp,
+                fuel,
+                returning_now: returning,
                 seen: 1,
                 returning: u32::from(returning),
                 misses: 0,
@@ -429,6 +450,25 @@ impl Tracker {
     pub fn view(&self) -> Vec<Card> {
         self.own.clone()
     }
+
+    /// 返回当前已确认在场的己方战机实时血量、油量与返航状态（供 L1 副官保机提醒使用）。
+    pub fn airborne_units(&self) -> Vec<AirborneUnit> {
+        self.flights
+            .iter()
+            .filter(|f| f.seen >= CONFIRM_AFTER)
+            .filter_map(|f| {
+                let card = self.own.get(f.card)?;
+                Some(AirborneUnit {
+                    card_key: card.key.clone(),
+                    unit_id: card.loadout.unit_id,
+                    name: card.loadout.name.clone(),
+                    hp_pct: (f.hp.clamp(0.0, 1.0) * 100.0).round() as u8,
+                    fuel_pct: (f.fuel.clamp(0.0, 1.0) * 100.0).round() as u8,
+                    returning: f.returning_now || f.returning >= RETURNING_SEEN,
+                })
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -455,6 +495,7 @@ mod tests {
         Sighted {
             card: Some(card),
             hp,
+            fuel: 1.0,
             returning: true,
         }
     }
@@ -490,6 +531,7 @@ mod tests {
         let unknown = Sighted {
             card: None,
             hp: 0.66,
+            fuel: 0.8,
             returning: false,
         };
         assert!(tracker.observe_air(&[unknown], last + TICK).is_empty());
@@ -541,6 +583,7 @@ mod tests {
         let fighting = Sighted {
             card: Some(0),
             hp: 0.8,
+            fuel: 0.5,
             returning: false,
         };
         let last = fly(&mut tracker, &[fighting], T0, 6);
@@ -687,5 +730,35 @@ mod tests {
         assert!(tracker.view()[0].timers.is_empty());
         // 核机仍保留在 own 列表里，避免破坏左侧战机页下标对齐。
         assert_eq!(tracker.cards(), 2);
+    }
+
+    #[test]
+    fn airborne_units_expose_live_fuel_and_returning_state() {
+        let mut tracker = tracker();
+        let low_fuel = Sighted {
+            card: Some(0),
+            hp: 0.9,
+            fuel: 0.18,
+            returning: false,
+        };
+        let last = fly(&mut tracker, &[low_fuel], T0, 5);
+        let units = tracker.airborne_units();
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0].name, "Su-35S");
+        assert_eq!(units[0].hp_pct, 90);
+        assert_eq!(units[0].fuel_pct, 18);
+        assert!(!units[0].returning);
+
+        // 下令返航后 returning 立刻置 true
+        let rtbing = Sighted {
+            card: Some(0),
+            hp: 0.9,
+            fuel: 0.16,
+            returning: true,
+        };
+        fly(&mut tracker, &[rtbing], last + TICK, 1);
+        let units = tracker.airborne_units();
+        assert!(units[0].returning);
+        assert_eq!(units[0].fuel_pct, 16);
     }
 }
