@@ -69,8 +69,8 @@ pub struct Updates {
     launched: Mutex<bool>,
 }
 
-fn updater_configured(app: &AppHandle) -> (String, bool) {
-    let cfg = app.config().plugins.0.get("updater");
+fn updater_pubkey_and_flag(config: &tauri::Config) -> (String, bool) {
+    let cfg = config.plugins.0.get("updater");
     let pubkey = cfg
         .and_then(|c| c["pubkey"].as_str())
         .map(str::trim)
@@ -84,6 +84,15 @@ fn updater_configured(app: &AppHandle) -> (String, bool) {
         });
     let ok = !pubkey.is_empty() && has_endpoints;
     (pubkey, ok)
+}
+
+/// 当前构建的 Tauri 配置是否包含有效的更新器公钥与更新源（未配置时跳过 `tauri-plugin-updater` 注册）。
+pub fn is_configured(config: &tauri::Config) -> bool {
+    updater_pubkey_and_flag(config).1
+}
+
+fn updater_configured(app: &AppHandle) -> (String, bool) {
+    updater_pubkey_and_flag(app.config())
 }
 
 impl Updates {
@@ -141,6 +150,10 @@ impl Updates {
     }
 
     async fn check(&self, app: &AppHandle, offered: &mut Option<Update>) -> Result<()> {
+        ensure!(
+            self.configured,
+            "当前构建未配置自动更新源，请从 GitHub Releases 手动更新"
+        );
         status(app, "checking", "正在检查更新…");
         let next = app
             .updater_builder()
@@ -454,6 +467,9 @@ pub async fn install_update(app: AppHandle, window: Window) -> Result<(), String
         return Err("请在比赛或回放结束后安装更新".into());
     }
     let updates = app.state::<Updates>();
+    if !updates.configured {
+        return Err("当前构建未配置自动更新源，请从发布页手动更新".into());
+    }
     let offered = updates.offered.try_lock().map_err(|_| "更新操作正在进行")?;
     let result: Result<()> = async {
         // If a refresh failed, the settings page offers the already verified offline package.
@@ -554,5 +570,26 @@ mod tests {
             assert!(!blocks_install(phase, Disconnected));
         }
         assert!(!blocks_install(Ended, Connected));
+    }
+
+    #[test]
+    fn updater_config_requires_both_pubkey_and_endpoint() {
+        let mut cfg = tauri::Config::default();
+        assert!(!is_configured(&cfg));
+
+        cfg.plugins.0.insert(
+            "updater".into(),
+            serde_json::json!({ "pubkey": "", "endpoints": [] }),
+        );
+        assert!(!is_configured(&cfg));
+
+        cfg.plugins.0.insert(
+            "updater".into(),
+            serde_json::json!({
+                "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ=",
+                "endpoints": ["https://example.com/latest.json"]
+            }),
+        );
+        assert!(is_configured(&cfg));
     }
 }

@@ -75,8 +75,14 @@ pub fn run() {
     tracing::info!(hidden = start_hidden, verbose, "BAAA 启动");
 
     let setup_diag = Arc::clone(&diag);
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_updater::Builder::new().build())
+    let context = tauri::generate_context!();
+    let mut builder = tauri::Builder::default();
+    if crate::updater::is_configured(context.config()) {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    } else {
+        tracing::info!("未配置更新器公钥与源，跳过 tauri-plugin-updater 插件注册");
+    }
+    let app = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if app.try_state::<AppState>().is_none()
                 || args.iter().any(|arg| arg == "--game-started")
@@ -220,7 +226,7 @@ pub fn run() {
             crate::air::start(handle.clone());
             Ok(())
         })
-        .build(tauri::generate_context!());
+        .build(context);
 
     let app = match app {
         Ok(app) => app,
