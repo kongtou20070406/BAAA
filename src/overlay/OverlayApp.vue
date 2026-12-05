@@ -75,6 +75,12 @@ const { report: result, failure: reportFailure } = useCurrentReport(snapshot, ()
 const displayMap = computed(() => replay.value
   ? replay.value.map ?? (result.value?.matchId === replay.value.matchId ? result.value.map : null)
   : current.value?.map);
+const displaySelfTeam = computed(() => {
+  const r = replay.value;
+  if (!r) return current.value?.selfTeam;
+  return r.players.find(p => p.id === snapshot.value?.selfId)?.team
+    ?? (result.value?.matchId === r.matchId ? result.value.selfTeam : null);
+});
 const ratingResults = computed(() => new Map(result.value?.analysis?.players.map(p => [p.id, p]) ?? []));
 const selfResult = computed(() => ratingResults.value.get(result.value?.selfId ?? snapshot.value?.selfId ?? -1));
 const selfDelta = computed(() => {
@@ -1019,7 +1025,8 @@ watch(appearance, () => requestAnimationFrame(relayout));
         <button type="button" class="drawer-close" title="关闭战术抽屉 (Esc)" @click="closeDrawer">×</button>
       </div>
       <UnitLookupPanel v-if="activeDrawer === 'unit-lookup'" compact autofocus @request-focus="syncInputFocus('unit-lookup')" />
-      <MapBriefCard v-else-if="activeDrawer === 'map-brief'" :map-name="displayMap" compact />
+      <MapBriefCard v-else-if="activeDrawer === 'map-brief'" :key="replay?.matchId ?? current?.matchId"
+        :map-name="displayMap" :self-team="displaySelfTeam" compact />
       <ThreatDeckCard v-else-if="activeDrawer === 'threat-deck'" :match="current" compact />
     </div>
 

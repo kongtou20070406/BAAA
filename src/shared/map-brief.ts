@@ -1,6 +1,8 @@
 // 地图战术速查卡片纯计算层：读取内置 22 张地图的 map.json、terrain-heights.bin 与 terrain-classes.png，
 // 输出排位点位布局、三类地形战术锚点（① 侦察眼位 / ② 反斜面防空补给位 / ③ 路网咽喉伏击位）、
 // 同向 2D 简报部署底图网格、点位间机动距离/耗时，以及显式标注「地图边缘估算下界」的各兵种到点下界 ETA。
+import bakedAnchors from "./gnn-anchors.json";
+import type { Team } from "./bindings/Team";
 
 export const TERRAIN_CLASS = {
   open: 1,
@@ -60,11 +62,22 @@ export interface EdgeEtaLowerBound {
 }
 
 export type AnchorKind = "recon" | "sam_supply" | "ambush";
+export type PerspectiveSide = Extract<Team, "alpha" | "bravo">;
+
+export function resolveBriefPerspective(
+  selfTeam: Team | null | undefined, manualSide: PerspectiveSide | null, flipped: boolean,
+): { perspectiveSide: PerspectiveSide; isEnemy: boolean } {
+  const own = selfTeam === "alpha" || selfTeam === "bravo" ? selfTeam : null;
+  const base = manualSide ?? own ?? "alpha";
+  const opposite = base === "alpha" ? "bravo" : "alpha";
+  const perspectiveSide = flipped ? opposite : base;
+  return { perspectiveSide, isEnemy: own ? perspectiveSide !== own : flipped };
+}
 
 export interface ObjectiveAnchor {
   id: string;
   kind: AnchorKind;
-  badge: "①" | "②" | "③";
+  badge: "①" | "②" | "③" | "侦" | "防";
   label: string;
   objectiveUid: number;
   objectiveName: string;
@@ -73,11 +86,13 @@ export interface ObjectiveAnchor {
   /** 相对地图 bounds 的归一化位置 [0..1, 0..1]（左上角为西北，与游戏同向）。 */
   nx: number;
   nz: number;
-  distFromObjM: number;
+  distFromObjWu: number;
   elevationM: number | null;
   deltaElevM: number | null;
   coverTag: string;
   rationale: string;
+  /** Offline Residual-GATv2 logit for this role and side. */
+  priorScore?: number;
 }
 
 export interface ObjectiveBrief {
@@ -124,6 +139,7 @@ export interface MapBrief {
   hasCoverData: boolean;
   objectives: ObjectiveBrief[];
   anchors: ObjectiveAnchor[];
+  priorsBySide: Record<PerspectiveSide, ObjectiveAnchor[]>;
   shortestLinks: ObjectiveLink[];
   miniMap: MiniMapGrid;
   elevationSummary: {
@@ -346,6 +362,41 @@ function normPoint(bounds: RawMapInfo["bounds"], x: number, z: number): [number,
   ];
 }
 
+// scripts/bake-gnn-anchors.py stores one tuple per pick to keep the complete table compact.
+type BakedAnchor = [x: number, z: number, score: number, objective: string, tags: string[]];
+const priorsByMap: Readonly<Record<string, typeof bakedAnchors.airbase>> = bakedAnchors;
+const tagLabels: Record<string, string> = {
+  road: "贴路", forest: "近林", elev: "高于点位", low: "低于点位", level: "与点位齐平",
+};
+
+function buildPriorAnchors(slug: string, bounds: RawMapInfo["bounds"], objectives: ObjectiveBrief[]) {
+  const result: Record<PerspectiveSide, ObjectiveAnchor[]> = { alpha: [], bravo: [] };
+  if (!Object.hasOwn(priorsByMap, slug)) return result;
+  const byName = new Map(objectives.map(o => [o.name, o]));
+  for (const side of ["alpha", "bravo"] as const) {
+    for (const role of ["recon", "airDefense"] as const) {
+      const entries = priorsByMap[slug][side][role];
+      for (const [rank, row] of entries.entries()) {
+        const [x, z, score, name, tags] = row as BakedAnchor;
+        const obj = byName.get(name);
+        if (!obj) continue;
+        const [nx, nz] = normPoint(bounds, x, z);
+        const recon = role === "recon";
+        const label = recon ? "侦察眼位" : "防空位";
+        const coverTag = tags.map(t => tagLabels[t]).join(" · ");
+        result[side].push({
+          id: `prior-${slug}-${side}-${role}-${rank + 1}`, kind: recon ? "recon" : "sam_supply",
+          badge: recon ? "侦" : "防", label, objectiveUid: obj.uid, objectiveName: name,
+          x, z, nx, nz, distFromObjWu: Math.round(Math.hypot(x - obj.cx, z - obj.cz)),
+          elevationM: null, deltaElevM: null, coverTag, priorScore: score,
+          rationale: `Residual-GATv2 · ${side === "alpha" ? "Alpha" : "Bravo"} ${label} #${rank + 1}/5 · 模型分 ${score.toFixed(3)} · ${coverTag}`,
+        });
+      }
+    }
+  }
+  return result;
+}
+
 function inSafeBounds(bounds: RawMapInfo["bounds"], x: number, z: number, insetM = 140): boolean {
   return (
     x >= bounds.xmin + insetM
@@ -418,6 +469,7 @@ interface ObjectiveBase {
   name: string;
   cx: number;
   cz: number;
+  centroid: { x: number; z: number };
   radiusM: number;
   elevationM: number | null;
   outline: [number, number][];
@@ -427,6 +479,7 @@ interface ObjectiveBase {
 function computeObjectiveAnchors(
   obj: ObjectiveBase,
   neighbor: ObjectiveBase | null,
+  objectives: readonly ObjectiveBase[],
   mapCenter: { x: number; z: number },
   elevSpanM: number,
   bounds: RawMapInfo["bounds"],
@@ -469,7 +522,7 @@ function computeObjectiveAnchors(
       z: Math.round(z),
       nx,
       nz,
-      distFromObjM: Math.round(Math.hypot(x - obj.cx, z - obj.cz)),
+      distFromObjWu: Math.round(Math.hypot(x - obj.centroid.x, z - obj.centroid.z)),
       elevationM: elev,
       deltaElevM,
       coverTag,
@@ -479,19 +532,20 @@ function computeObjectiveAnchors(
 
   // ① 侦察眼位：优先林缘(2×隐蔽)/楼缘 + 高点 + 对目标区高通视率
   {
-    const radii = [
-      Math.max(obj.radiusM + 110, 260),
-      Math.max(obj.radiusM + 320, 500),
-      Math.max(obj.radiusM + 580, 780),
-    ];
+    // 2,533 个排位侦察落点到目标区中心的中位数为 345.8 wu。
+    const radii = [180, 260, 346, 420];
     let best: { x: number; z: number; score: number; losPct: number; coverTag: string; deltaH: number } | null = null;
     for (const r of radii) {
       const steps = 24;
       for (let i = 0; i < steps; i++) {
         const ang = (i / steps) * Math.PI * 2;
-        const x = obj.cx + Math.cos(ang) * r;
-        const z = obj.cz + Math.sin(ang) * r;
+        const x = Math.round(obj.cx + Math.cos(ang) * r);
+        const z = Math.round(obj.cz + Math.sin(ang) * r);
+        const distance = Math.hypot(x - obj.centroid.x, z - obj.centroid.z);
+        if (distance < 180 || distance > 420) continue;
         if (!inSafeBounds(bounds, x, z)) continue;
+        // 回放按最近目标区归属。相邻点密集时，避免把隔壁圈内的位置算作本点侦察位。
+        if (objectives.some(o => o !== obj && Math.hypot(x - o.centroid.x, z - o.centroid.z) < distance)) continue;
         const cov = sampleCoverNeighborhood(cover, x, z, 55);
         if (cov.centerClass === TERRAIN_CLASS.water || cov.waterFrac > 0.15) continue;
 
@@ -521,8 +575,12 @@ function computeObjectiveAnchors(
             score -= 8;
           }
         }
-        // 轻微偏好 300–650m 黄金侦察观察距
-        score -= Math.abs(r - 480) * 0.015;
+        // 近路加分保留视线与隐蔽的作用。roadFrac 同时覆盖道路和跑道。
+        if (cov.roadFrac >= 0.05) {
+          score += 12;
+          coverTag = `贴路 · ${coverTag}`;
+        }
+        score -= Math.abs(distance - 346) * 0.035;
         if (!best || score > best.score) {
           best = { x, z, score, losPct: Math.round(losFrac * 100), coverTag, deltaH };
         }
@@ -747,6 +805,7 @@ export function buildMapBrief(
   info: RawMapInfo,
   rawHeights?: Int16Array | null,
   coverGrid?: TerrainCoverGrid | null,
+  slug = info.scene.toLowerCase().replace(/\s+/g, "-"),
 ): MapBrief {
   const layoutIds = info.layouts?.matchmaking?.length
     ? info.layouts.matchmaking
@@ -785,6 +844,7 @@ export function buildMapBrief(
       name: o.name,
       cx: Math.round(cx),
       cz: Math.round(cz),
+      centroid: { x: cx, z: cz },
       nx,
       nz,
       outline: o.outline,
@@ -898,6 +958,7 @@ export function buildMapBrief(
     const anchors = computeObjectiveAnchors(
       o,
       nearestBase.get(o.uid)?.obj ?? null,
+      baseObjs,
       mapCenter,
       elevationSummary?.spanM ?? 0,
       info.bounds,
@@ -943,6 +1004,7 @@ export function buildMapBrief(
     hasCoverData: !!coverGrid,
     objectives,
     anchors: allAnchors,
+    priorsBySide: buildPriorAnchors(slug, info.bounds, objectives),
     shortestLinks: links.slice(0, 6),
     miniMap,
     elevationSummary,
@@ -1021,7 +1083,7 @@ export function loadMapBrief(slug: string, base = "/replay-maps"): Promise<MapBr
         })(),
         fetchCoverGrid(key),
       ]);
-      return buildMapBrief(info, rawHeights, coverGrid);
+      return buildMapBrief(info, rawHeights, coverGrid, slug);
     })().catch((err) => {
       cachedBriefs.delete(key);
       throw err;

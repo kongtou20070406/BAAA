@@ -195,7 +195,7 @@ async function refresh() {
       <span class="hint">悬浮窗快捷键：Ctrl+Alt+U 查兵 · Ctrl+Alt+M 地图 · Ctrl+Alt+R 防 SEAD 节拍</span>
     </div>
     <ThreatDeckCard v-if="tacticalTab === 'threat'" :match="current" />
-    <MapBriefCard v-else-if="tacticalTab === 'map'" :map-name="current?.map ?? null" />
+    <MapBriefCard v-else-if="tacticalTab === 'map'" :key="current?.matchId" :map-name="current?.map" :self-team="current?.selfTeam" />
     <UnitLookupPanel v-else />
   </section>
 </template>

@@ -1,23 +1,27 @@
 <script setup lang="ts">
 // 地图战术速查卡：读取内置 22 张地图的排位点位布局、同向 2D 简报部署底图（地形起伏+林地/道路/水体+三类战术锚点①②③）、
 // 高程起伏、点位间距离与显式标注「地图边缘估算下界」的各兵种到点 ETA。
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, shallowRef, watch } from "vue";
 
 import {
   fetchMapIndex,
   formatEta,
   loadMapBrief,
   matchMapIndexEntry,
+  resolveBriefPerspective,
   TERRAIN_CLASS,
   type AnchorKind,
   type MapBrief,
   type MapIndexItem,
   type ObjectiveAnchor,
+  type PerspectiveSide,
 } from "./map-brief";
 import { errorText } from "./engine";
+import type { Team } from "./bindings/Team";
 
 const props = defineProps<{
   mapName?: string | null;
+  selfTeam?: Team | null;
   compact?: boolean;
 }>();
 
@@ -26,11 +30,17 @@ const index = ref<MapIndexItem[]>([]);
 const selectedSlug = ref<string>("");
 const matchedSlug = ref<string | null>(null);
 const manualOverride = ref(false);
-const brief = ref<MapBrief | null>(null);
+const brief = shallowRef<MapBrief | null>(null);
 const loading = ref(false);
 const failure = ref<string | null>(null);
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 
+const sides = { alpha: "Alpha", bravo: "Bravo" } as const;
+const manualSide = ref<PerspectiveSide | null>(null);
+const flipped = ref(false);
+const perspective = computed(() => resolveBriefPerspective(props.selfTeam, manualSide.value, flipped.value));
+const priorBadge = computed(() => perspective.value.isEnemy ? "敌方可能眼位·防空" : "高分先验");
+const showPriors = ref(true);
 const selectedObjectiveUid = ref<number | null>(null);
 const selectedAnchorId = ref<string | null>(null);
 const visibleKinds = ref<Record<AnchorKind, boolean>>({
@@ -44,12 +54,23 @@ const isLiveMatchMap = computed(() => matchedSlug.value != null && selectedSlug.
 const displayedAnchors = computed<ObjectiveAnchor[]>(() => {
   const b = brief.value;
   if (!b) return [];
-  return b.anchors.filter((a) => {
+  const anchors = showPriors.value ? [...b.priorsBySide[perspective.value.perspectiveSide], ...b.anchors] : b.anchors;
+  return anchors.filter((a) => {
     if (!visibleKinds.value[a.kind]) return false;
     if (selectedObjectiveUid.value != null && a.objectiveUid !== selectedObjectiveUid.value) return false;
     return true;
   });
 });
+
+function selectSide(side: PerspectiveSide | null) {
+  manualSide.value = side;
+  flipped.value = false;
+}
+
+function pinTitle(anchor: ObjectiveAnchor) {
+  const source = anchor.priorScore != null ? `${priorBadge.value} · ` : "";
+  return `${source}${anchor.objectiveName} ${anchor.label} · ${anchor.rationale}`;
+}
 
 const activeAnchor = computed<ObjectiveAnchor | null>(() => {
   const list = displayedAnchors.value;
@@ -141,22 +162,19 @@ function drawMiniMap() {
 }
 
 async function loadSelected(slug: string) {
-  if (!slug) {
-    brief.value = null;
-    return;
-  }
-  loading.value = true;
+  brief.value = null;
+  selectedObjectiveUid.value = null;
+  selectedAnchorId.value = null;
+  loading.value = Boolean(slug);
   failure.value = null;
+  if (!slug) return;
   try {
-    brief.value = await loadMapBrief(slug, mapsBase);
-    selectedObjectiveUid.value = null;
-    selectedAnchorId.value = brief.value.anchors[0]?.id ?? null;
-    await nextTick();
-    drawMiniMap();
+    const loaded = await loadMapBrief(slug, mapsBase);
+    if (slug === selectedSlug.value) brief.value = loaded;
   } catch (error) {
-    failure.value = errorText(error);
+    if (slug === selectedSlug.value) failure.value = errorText(error);
   } finally {
-    loading.value = false;
+    if (slug === selectedSlug.value) loading.value = false;
   }
 }
 
@@ -197,9 +215,8 @@ watch(() => props.mapName, () => {
 watch(selectedSlug, (slug) => {
   void loadSelected(slug);
 });
-watch([brief, canvasRef], () => {
-  drawMiniMap();
-});
+watch(() => perspective.value.perspectiveSide, () => { selectedAnchorId.value = null; });
+watch([brief, canvasRef], drawMiniMap, { flush: "post" });
 </script>
 
 <template>
@@ -225,6 +242,18 @@ watch([brief, canvasRef], () => {
 
     <template v-else-if="brief">
       <div class="disclaimer">{{ brief.etaDisclaimer }}</div>
+      <div class="perspective-bar" role="group" aria-label="部署视角">
+        <span class="meta">部署视角</span>
+        <button type="button" class="f-pill" :class="{ active: manualSide === null && !flipped }"
+          :aria-pressed="manualSide === null && !flipped" @click="selectSide(null)">自动</button>
+        <button v-for="(name, side) in sides" :key="side" type="button" class="f-pill"
+          :class="{ active: perspective.perspectiveSide === side }"
+          :aria-pressed="perspective.perspectiveSide === side" @click="selectSide(side)">{{ name }}</button>
+        <button type="button" class="f-pill enemy-view" :class="{ active: perspective.isEnemy }"
+          :aria-pressed="perspective.isEnemy" @click="flipped = !flipped">敌方视角</button>
+        <span v-if="selfTeam === 'alpha' || selfTeam === 'bravo'" class="meta">本局我方 {{ sides[selfTeam] }}</span>
+        <span v-else class="meta">我方阵营未知</span>
+      </div>
 
       <!-- 同向 2D 简报部署底图 + 三类编号战术锚点（① 侦察眼位 / ② 反斜面防空补给 / ③ 路网咽喉伏击） -->
       <div class="deploy-layout">
@@ -232,6 +261,8 @@ watch([brief, canvasRef], () => {
           <div class="minimap-bar">
             <span class="compass">N ↑ 同向简报图</span>
             <div class="kind-toggles">
+              <button type="button" class="k-btn prior-layer" :class="{ off: !showPriors, enemy: perspective.isEnemy }"
+                :aria-pressed="showPriors" title="显示或隐藏高分对局的侦察与防空落位先验" @click="showPriors = !showPriors">{{ priorBadge }}</button>
               <button type="button" class="k-btn recon" :class="{ off: !visibleKinds.recon }" @click="toggleKind('recon')">① 侦察</button>
               <button type="button" class="k-btn sam" :class="{ off: !visibleKinds.sam_supply }" @click="toggleKind('sam_supply')">② 防空/补给</button>
               <button type="button" class="k-btn ambush" :class="{ off: !visibleKinds.ambush }" @click="toggleKind('ambush')">③ 伏击</button>
@@ -266,9 +297,9 @@ watch([brief, canvasRef], () => {
               :key="a.id"
               type="button"
               class="anchor-pin"
-              :class="[a.kind, { active: activeAnchor?.id === a.id }]"
+              :class="[a.kind, { active: activeAnchor?.id === a.id, prior: a.priorScore != null, enemy: a.priorScore != null && perspective.isEnemy }]"
               :style="{ left: `${a.nx * 100}%`, top: `${a.nz * 100}%` }"
-              :title="`${a.objectiveName} ${a.badge}${a.label}：${a.rationale}`"
+              :title="pinTitle(a)" :aria-label="pinTitle(a)"
               @click.stop="selectAnchor(a)"
             >{{ a.badge }}</button>
           </div>
@@ -290,8 +321,9 @@ watch([brief, canvasRef], () => {
           <div v-if="activeAnchor" class="anchor-detail" :class="activeAnchor.kind">
             <div class="ad-head">
               <span class="ad-badge" :class="activeAnchor.kind">{{ activeAnchor.badge }} {{ activeAnchor.label }}</span>
+              <span v-if="activeAnchor.priorScore != null" class="prior-label" :class="{ enemy: perspective.isEnemy }">{{ priorBadge }}</span>
               <strong>{{ activeAnchor.objectiveName }}</strong>
-              <span class="meta num">距点 {{ activeAnchor.distFromObjM }}m</span>
+              <span class="meta num">距点 {{ activeAnchor.distFromObjWu }} wu</span>
               <span v-if="activeAnchor.elevationM != null" class="meta num">
                 高程 {{ activeAnchor.elevationM }}m<template v-if="activeAnchor.deltaElevM != null"> ({{ activeAnchor.deltaElevM >= 0 ? '+' : '' }}{{ activeAnchor.deltaElevM }}m)</template>
               </span>
@@ -308,10 +340,12 @@ watch([brief, canvasRef], () => {
               :class="[a.kind, { active: activeAnchor?.id === a.id }]"
               @click="selectAnchor(a)"
             >
-              <span class="ar-badge" :class="a.kind">{{ a.badge }}</span>
+              <span class="ar-badge" :class="a.kind">{{ a.badge }}
+                <span v-if="a.priorScore != null" class="prior-label" :class="{ enemy: perspective.isEnemy }">{{ priorBadge }}</span>
+              </span>
               <strong>{{ a.objectiveName }}</strong>
               <span class="ar-cover">{{ a.coverTag }}</span>
-              <span class="ar-dist num">{{ a.distFromObjM }}m</span>
+              <span class="ar-dist num">{{ a.distFromObjWu }} wu</span>
             </button>
           </div>
         </div>
@@ -391,6 +425,7 @@ watch([brief, canvasRef], () => {
 .map-brief { display: grid; gap: 7px; font-size: 12px; color: var(--bax-fg); }
 .map-brief.compact { gap: 5px; font-size: 11px; }
 .head-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.perspective-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .map-select {
   padding: 4px 8px;
   border: 1px solid var(--bax-border);
@@ -456,6 +491,8 @@ watch([brief, canvasRef], () => {
 .k-btn.recon { border-color: color-mix(in srgb, var(--bax-good) 65%, var(--bax-border)); color: var(--bax-good); }
 .k-btn.sam { border-color: color-mix(in srgb, var(--bax-accent) 65%, var(--bax-border)); color: var(--bax-accent); }
 .k-btn.ambush { border-color: color-mix(in srgb, var(--bax-warn) 65%, var(--bax-border)); color: var(--bax-warn); }
+.k-btn.prior-layer { border-style: dashed; color: var(--bax-accent-text); }
+.k-btn.prior-layer.enemy, .f-pill.enemy-view.active { color: var(--bax-foe); border-color: var(--bax-foe); }
 .k-btn.off { opacity: 0.4; border-color: var(--bax-border); color: var(--bax-muted); }
 .minimap-stage {
   position: relative;
@@ -530,10 +567,12 @@ watch([brief, canvasRef], () => {
 .anchor-pin.recon { background: var(--bax-good); color: #0b1116; }
 .anchor-pin.sam_supply { background: var(--bax-accent); color: var(--bax-on-accent); }
 .anchor-pin.ambush { background: var(--bax-warn); color: #111; }
+.anchor-pin.prior { border-radius: 3px; background: var(--bax-surface); color: var(--bax-accent-text); z-index: 4; }
+.anchor-pin.prior.enemy { color: var(--bax-foe); border-color: var(--bax-foe); }
 .anchor-pin.active {
   transform: translate(-50%, -50%) scale(1.25);
   outline: 2px solid var(--bax-fg);
-  z-index: 4;
+  z-index: 5;
 }
 .obj-filter-row {
   display: flex;
@@ -572,6 +611,8 @@ watch([brief, canvasRef], () => {
 .anchor-detail.sam_supply { border-left-color: var(--bax-accent); }
 .anchor-detail.ambush { border-left-color: var(--bax-warn); }
 .ad-head { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.prior-label { padding: 0 3px; border: 1px dashed currentColor; border-radius: 3px; color: var(--bax-accent-text); font-size: 10px; }
+.prior-label.enemy { color: var(--bax-foe); }
 .ad-badge {
   padding: 0 5px;
   border-radius: 3px;
