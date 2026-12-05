@@ -1,0 +1,154 @@
+/*
+ * 轨道皮肤：把 BAX 当成一台七十年代航天风格的现场记录仪和它的印刷手册。主区是冷白的手册页：
+ * 浅灰底 #eceeee、近白面板、近黑墨色文字，硬边平涂，不用发光和大面积渐变；每页顶部一个大页码刊头，
+ * 背景是一张倾斜的轨道图。导航栏是一块石墨色的可拆侧板，右缘两颗螺钉、下面那颗旁边几道划痕。
+ * 识别只用一条四色任务色带（钴蓝、青绿、藏红、国际橙），放在 BAX 字样下面。国际橙 #f84a14 是唯一的
+ * 鲜艳色，只作填充：主按钮、选中项与本机玩家的窄边、导航标记；它作文字时用加深的 #b5310b。
+ * 斜纹只在悬浮窗解锁（可拖动）时出现，棋盘格只用在轨道图的对位标记上。
+ * 取值依据见 docs/reference/skins.md。皮肤文件只覆盖 theme.css 里已有的变量（ADR-0014）。
+ */
+
+[data-skin="orbital"] {
+  /* 英文与数字用随应用打包的 Archivo（带宽度轴，刊头、标题与计时用加宽字形），技术标注用 IBM Plex Mono；
+     中文与其他皮肤一样用微软雅黑 */
+  --bax-font: "Archivo Variable", "Microsoft YaHei UI", "Segoe UI", "PingFang SC", system-ui, sans-serif;
+  --bax-mono: "IBM Plex Mono", "Microsoft YaHei UI", "Cascadia Mono", "Consolas", ui-monospace, monospace;
+
+  /* 底色是不带暖意的浅灰，面板接近纯白 */
+  --bax-bg-rgb: 236 238 238;
+  /* 轨道图贴在窗口右下角，超出画面的部分裁掉；内容面板是实色，图形只在空白处露出来 */
+  --bax-app-bg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 1200' fill='none' stroke='%23111418'%3E%3Cg transform='rotate(-16 720 700)'%3E%3Cellipse cx='720' cy='700' rx='700' ry='300' stroke-opacity='.18' stroke-dasharray='2 9'/%3E%3Cpath d='M-40 700H1480' stroke-opacity='.14' stroke-dasharray='14 10'/%3E%3Cellipse cx='720' cy='700' rx='540' ry='232' stroke-opacity='.34' stroke-width='1.4'/%3E%3Cellipse cx='720' cy='700' rx='540' ry='232' stroke-opacity='.28' stroke-width='9' stroke-dasharray='1.2 26.6'/%3E%3Cellipse cx='720' cy='700' rx='540' ry='232' stroke-opacity='.4' stroke-width='18' stroke-dasharray='1.6 137.4'/%3E%3Cellipse cx='720' cy='700' rx='360' ry='155' stroke-opacity='.22'/%3E%3C/g%3E%3Ccircle cx='720' cy='700' r='190' fill='%23dce2e7' stroke-opacity='.45' stroke-width='1.3'/%3E%3Cg transform='rotate(-16 720 700)'%3E%3Cpath d='M530 700A190 82 0 0 0 910 700' stroke-opacity='.2'/%3E%3Cpath d='M360 700A360 155 0 0 0 1080 700' stroke-opacity='.22'/%3E%3Cpath d='M450 900.9A540 232 0 0 1 212.6 779.3' stroke-opacity='.9' stroke-width='3.5'/%3E%3C/g%3E%3Cg fill='%23111418' fill-opacity='.55' stroke='none'%3E%3Crect x='902' y='452' width='9' height='9'/%3E%3Crect x='911' y='461' width='9' height='9'/%3E%3C/g%3E%3Crect x='902' y='452' width='18' height='18' stroke-opacity='.55'/%3E%3Cpath d='M911 438v46M888 461h46' stroke-opacity='.4'/%3E%3Cg transform='rotate(-16 302 940)'%3E%3Crect x='296' y='934' width='12' height='12' fill='%23111418' stroke='none'/%3E%3Cpath d='M278 940h48' stroke-width='2.4'/%3E%3C/g%3E%3Cpath d='M296 932 262 902H138' stroke-opacity='.6'/%3E%3Ctext x='140' y='895' fill='%23111418' fill-opacity='.75' stroke='none' font-family='Consolas, monospace' font-size='12' font-weight='700' letter-spacing='2'%3EPASS 03 / ASC%3C/text%3E%3Ctext x='162' y='986' transform='rotate(-5 162 986)' fill='%23111418' fill-opacity='.42' stroke='none' font-family='Ink Free, Segoe Print, cursive' font-size='19'%3Ere-trim ok  11/30%3C/text%3E%3C/svg%3E") right -200px bottom -200px / 1200px 1200px no-repeat, #eceeee;
+  --bax-surface: #fdfdfc;
+  /* 输入框、按钮比面板低一级，表示凹进去 */
+  --bax-surface-2: #e9eced;
+  --bax-surface-solid: #fdfdfc;
+  --bax-fg: #111418;
+  --bax-soft: #39414a;
+  --bax-muted: #56606a;
+  --bax-faint: #9aa2aa;
+  --bax-border: rgba(17, 20, 24, 0.13);
+  --bax-divider: rgba(17, 20, 24, 0.07);
+
+  /* 国际橙只作填充；上面的字用墨色。作文字时用加深的同色相 */
+  --bax-accent: #f84a14;
+  --bax-on-accent: #111418;
+  --bax-accent-text: #b5310b;
+  --bax-alpha: #1d4fb5;
+  --bax-bravo: #c21b38;
+  --bax-friend: #1d4fb5;
+  --bax-foe: #c21b38;
+  --bax-good: #13733b;
+  --bax-warn: #915600;
+  --bax-bad: #bc1626;
+
+  /* 面板是直角钣金，按钮和小标签留一点倒角 */
+  --bax-radius: 0px;
+  --bax-radius-sm: 2px;
+  --bax-radius-xs: 1px;
+
+  --bax-select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%2339414a' stroke-width='1.6' stroke-linecap='square'/%3E%3C/svg%3E");
+
+  /* 悬停、选中用墨色薄薄压一层，本机玩家用一层很淡的橙；窄边引用强调色，个人改了强调色时跟着变 */
+  --bax-row-hover: rgba(17, 20, 24, 0.045);
+  --bax-selected-bg: rgba(17, 20, 24, 0.06);
+  --bax-selected-edge: var(--bax-accent);
+  --bax-self-bg: rgba(248, 74, 20, 0.09);
+  --bax-self-edge: var(--bax-accent);
+  --bax-value: var(--bax-fg);
+  --bax-overlay-value: var(--bax-fg);
+
+  /* 导航栏：石墨色侧板，加宽；右缘上下各一颗螺钉，下面那颗旁边有几道起子划痕，露出亮的金属 */
+  --bax-nav-width: 184px;
+  --bax-nav-bg:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Ccircle cx='9' cy='9' r='7.4' fill='%233a424b' stroke='%23000' stroke-opacity='.7'/%3E%3Cpath d='M3.8 8.4a5.3 5.3 0 0 1 8.6-3.6' fill='none' stroke='%23fff' stroke-opacity='.28'/%3E%3Cpath d='M5.2 7 12.8 11' stroke='%230b0d10' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") right 7px top 8px / 11px 11px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Ccircle cx='9' cy='9' r='7.4' fill='%233a424b' stroke='%23000' stroke-opacity='.7'/%3E%3Cpath d='M3.8 8.4a5.3 5.3 0 0 1 8.6-3.6' fill='none' stroke='%23fff' stroke-opacity='.28'/%3E%3Cpath d='M6.4 12.6 11.6 5.4' stroke='%230b0d10' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E") right 7px bottom 8px / 11px 11px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 36' fill='none' stroke-linecap='round'%3E%3Cg stroke='%23000' stroke-opacity='.5' stroke-width='.7'%3E%3Cpath d='M30.5 24.7 18 22.4'/%3E%3Cpath d='M33.2 18.6 27.6 10.9'/%3E%3Cpath d='M30.2 30.2 14.6 32.4'/%3E%3Cpath d='M26 27.6 21.4 27.4'/%3E%3C/g%3E%3Cg stroke='%23c9d0d6' stroke-opacity='.55' stroke-width='.8'%3E%3Cpath d='M30.5 24 18 21.7'/%3E%3Cpath d='M33.8 18.2 28.2 10.5'/%3E%3Cpath d='M30.2 29.5 14.6 31.7'/%3E%3Cpath d='M26 26.9 21.4 26.7'/%3E%3C/g%3E%3C/svg%3E") right 0 bottom 0 / 48px 36px no-repeat,
+    #13171b;
+  --bax-nav-fg: #f2f4f5;
+  --bax-nav-muted: #9da6af;
+  --bax-nav-surface: #252b31;
+  --bax-nav-border: rgba(255, 255, 255, 0.12);
+  --bax-nav-bad: #ff7b6b;
+  /* 选中项只提亮 3%：再亮，橙色编号就低于 4.5:1 */
+  --bax-nav-active-bg: rgba(255, 255, 255, 0.03);
+  --bax-nav-active-edge: var(--bax-accent);
+  --bax-nav-active-edge-width: 3px;
+  --bax-nav-shadow: none;
+  --bax-brand: #ffffff;
+  --bax-heading-mark: 0px;
+  --bax-heading-mark-color: transparent;
+
+  /* 每页顶部的刊头：大号加宽页码、页名与英文代号，下面一道 2px 墨线 */
+  --bax-masthead: flex;
+
+  /* 悬浮窗是一块冷白铭牌，顶上一条石墨色读数条放计时；解锁时边框变成实墨线，读数条上沿多一条
+     与导航铭牌呼应的四色任务色带 */
+  --bax-overlay-border: 1px solid rgba(17, 20, 24, 0.45);
+  --bax-overlay-unlocked-border: 1px solid #111418;
+  --bax-overlay-service-mark: linear-gradient(to right, #1c3f94 0 25%, #1f8a83 0 50%, #f5b31b 0 75%, #f84a14 0);
+  --bax-overlay-head-bg: #13171b;
+  --bax-overlay-head-bleed: 1;
+  --bax-overlay-head-fg: #f2f4f5;
+  --bax-overlay-head-muted: #a3acb5;
+  --bax-overlay-head-surface: #262c33;
+  --bax-overlay-head-good: #5fd38d;
+  --bax-overlay-head-warn: #ffb938;
+  --bax-overlay-head-value: #ffffff;
+  /* 浅底半透明叠在游戏画面上会发灰，向左淡出只取设置的四分之一深度，铭牌基本保持实色 */
+  --bax-overlay-fade-depth: 0.25;
+  /* 浅底上的晕边用底色，不用黑色 */
+  --bax-overlay-halo: 0 0 2px rgba(236, 238, 238, 0.95), 0 0 4px rgba(236, 238, 238, 0.8);
+
+  /* 粗墨线只留给刊头；面板是干净的白卡，只有细边框和一点很淡的投影；输入框上沿一道阴影 */
+  --bax-card-shadow: 0 1px 2px rgba(17, 20, 24, 0.06);
+  --bax-field-shadow: inset 0 1px 0 rgba(17, 20, 24, 0.08);
+
+  /* 导航的等宽编号与页码一致；分区标题按字母编号（A /、B /），像手册的小节 */
+  --bax-nav-index: counter(bax-nav, decimal-leading-zero);
+  --bax-heading-index: counter(bax-section, upper-alpha) "\2002/\2002";
+  --bax-heading-index-size: 0.72em;
+  --bax-heading-stretch: 112%;
+  --bax-display-stretch: 125%;
+  --bax-brand-size: 30px;
+  --bax-brand-spacing: 0.02em;
+  --bax-brand-caption: "FIELD RECORDER \00B7  MK3";
+  /* 四色任务色带铺满 BAX 字样下方 */
+  --bax-brand-ribbon: var(--bax-overlay-service-mark) left top / 100% 6px no-repeat;
+  --bax-label-font: var(--bax-mono);
+  --bax-label-spacing: 0.06em;
+  --bax-label-transform: uppercase;
+
+  /* 单一数据系列和链接用墨色，橙色只留给操作与选中 */
+  --bax-data: var(--bax-fg);
+  --bax-link: var(--bax-fg);
+  /* 白色的专精徽章与单位剪影在浅底上压成墨色 */
+  --bax-icon-filter: brightness(0) opacity(0.82);
+  --bax-glyph: #111418;
+  --bax-glyph-filter: brightness(0) opacity(0.86);
+  --bax-badge: #875700;
+  --bax-unit-preference: #116937;
+  --bax-danger: #bc1626;
+  --bax-info: #1d4fb5;
+  --bax-draw: #875700;
+  --bax-caution: #a0470a;
+  --bax-tier-1: #13733b;
+  --bax-tier-2: #487310;
+  --bax-tier-3: #7f5e00;
+  --bax-tier-4: #a8470a;
+  --bax-tier-5: #c21b38;
+  --bax-color-scheme: light;
+
+  /* 对局回放：时间轴、对话框与轨迹图设置是浅色的手册页；叠在深色回放地图上的读数与菜单
+     用导航栏那块石墨侧板的一套颜色。提醒色在石墨上要亮一档 */
+  --bax-replay-hud-bg: #13171b;
+  --bax-replay-hud-surface: var(--bax-nav-surface);
+  --bax-replay-hud-fg: var(--bax-nav-fg);
+  --bax-replay-hud-soft: var(--bax-nav-muted);
+  --bax-replay-hud-border: var(--bax-nav-border);
+  --bax-replay-hud-warn: #f0b24a;
+  /* 钴蓝与深红在深色地图上发闷，提亮一档，色相不变 */
+  --bax-replay-friend: #6b9bff;
+  --bax-replay-foe: #ff5a6e;
+  --bax-replay-alpha: #6b9bff;
+  --bax-replay-bravo: #ff5a6e;
+}

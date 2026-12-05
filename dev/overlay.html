@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN" class="overlay">
+  <head>
+    <meta charset="UTF-8" />
+    <title>预览：悬浮窗</title>
+    <style>
+      /* 模拟游戏画面，方便看透明度与底部透明浮字提醒 */
+      html.overlay body {
+        background: linear-gradient(135deg, #3d4a2f, #6b5d3f 45%, #2f3a44) !important;
+        min-height: 100vh;
+        box-sizing: border-box;
+        padding: 16px;
+        overflow: hidden;
+      }
+      #app {
+        position: fixed;
+        left: 16px;
+        top: 16px;
+        width: max-content;
+      }
+      #app [data-tauri-drag-region] { cursor: grab; user-select: none; }
+      html.dragging-overlay, html.dragging-overlay * { cursor: grabbing !important; user-select: none !important; }
+      #controls {
+        position: fixed;
+        left: 16px;
+        bottom: 16px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        background: rgba(15, 19, 25, 0.85);
+        padding: 8px 10px;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+      }
+      #controls button {
+        background: #222a35;
+        color: #e6edf5;
+        border: 1px solid #3a4657;
+        border-radius: 4px;
+        padding: 4px 8px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      #controls button:hover { background: #2f3b4b; }
+      #controls[hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="controls" hidden aria-label="预览阶段控制">
+      <button data-stage="waitingRoom">模拟选图选卡</button>
+      <button data-stage="loading">模拟加载</button>
+      <button data-stage="deployment">模拟部署</button>
+      <button data-stage="battle">模拟对局中</button>
+      <button data-stage="ended">模拟比赛结束</button>
+      <button data-stage="exited">模拟退出房间</button>
+      <button id="sequence">重放开局名单</button>
+      <button id="battle">重放战况</button>
+      <button id="toggle-cover">切换顶部横条 / 窄栏</button>
+      <button id="alert-demo">触发闪烁红字提醒</button>
+      <button id="nuke-demo">触发开局核弹预警</button>
+      <button id="reset-pos">悬浮窗复位</button>
+    </div>
+    <script type="module">
+      import { emit } from "@tauri-apps/api/event";
+      import { installMock, previewBattleSequence, previewOverlayStage, previewRosterSequence } from "/src/dev/mock.ts";
+      const params = new URLSearchParams(location.search);
+      installMock({ locked: params.has("locked"), collapsed: params.has("collapsed"), playerPreview: params.has("player") });
+      await import("/src/overlay/main.ts");
+      const player = Number(params.get("player"));
+      if (player > 0 && Number.isSafeInteger(player)) {
+        const app = document.querySelector("#app");
+        const observer = new MutationObserver(focusPlayer);
+        function focusPlayer() {
+          const link = app.querySelector(`a[href="https://dash.batrace.top/player/${player}"]`);
+          if (link && !link.closest("[inert]")) {
+            observer.disconnect();
+            link.focus();
+          }
+        }
+        observer.observe(app, { subtree: true, childList: true, attributes: true, attributeFilter: ["inert"] });
+        focusPlayer();
+      }
+      let coverOn = params.has("cover");
+      const appEl = document.querySelector("#app");
+      let posX = 16;
+      let posY = 16;
+      let userDragged = false;
+      function applyPos(x, y) {
+        const rect = appEl.getBoundingClientRect();
+        const maxX = Math.max(0, window.innerWidth - Math.min(rect.width || 300, window.innerWidth));
+        const maxY = Math.max(0, window.innerHeight - Math.min(rect.height || 60, window.innerHeight));
+        posX = Math.max(0, Math.min(x, maxX));
+        posY = Math.max(0, Math.min(y, maxY));
+        appEl.style.left = `${Math.round(posX)}px`;
+        appEl.style.top = `${Math.round(posY)}px`;
+      }
+      function centerTopIfAuto() {
+        if (userDragged) return;
+        const w = coverOn ? 622 : 340;
+        applyPos(coverOn ? (window.innerWidth - w) / 2 : 16, coverOn ? 0 : 16);
+      }
+      centerTopIfAuto();
+      window.addEventListener("resize", () => applyPos(posX, posY));
+      let dragState = null;
+      appEl.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        if (e.target.closest("button, a, input, select, textarea, label")) return;
+        if (!e.target.closest("[data-tauri-drag-region]")) return;
+        dragState = { id: e.pointerId, startX: e.clientX, startY: e.clientY, baseX: posX, baseY: posY };
+        document.documentElement.classList.add("dragging-overlay");
+        appEl.setPointerCapture?.(e.pointerId);
+        e.preventDefault();
+      });
+      window.addEventListener("pointermove", (e) => {
+        if (!dragState || e.pointerId !== dragState.id) return;
+        userDragged = true;
+        applyPos(dragState.baseX + (e.clientX - dragState.startX), dragState.baseY + (e.clientY - dragState.startY));
+      });
+      function endDrag(e) {
+        if (!dragState || e.pointerId !== dragState.id) return;
+        appEl.releasePointerCapture?.(e.pointerId);
+        dragState = null;
+        document.documentElement.classList.remove("dragging-overlay");
+      }
+      window.addEventListener("pointerup", endDrag);
+      window.addEventListener("pointercancel", endDrag);
+      if (params.has("controls")) {
+        document.querySelector("#controls").hidden = false;
+        document.querySelectorAll("[data-stage]").forEach(button => {
+          button.addEventListener("click", () => previewOverlayStage(button.dataset.stage));
+        });
+        document.querySelector("#sequence").addEventListener("click", () => previewRosterSequence());
+        document.querySelector("#battle").addEventListener("click", () => previewBattleSequence());
+        document.querySelector("#toggle-cover").addEventListener("click", () => {
+          coverOn = !coverOn;
+          void emit("bax://overlay-cover", coverOn ? { active: true, width: 622, height: 115 } : { active: false, width: 0, height: 0 });
+          window.requestAnimationFrame(centerTopIfAuto);
+        });
+        document.querySelector("#reset-pos").addEventListener("click", () => {
+          userDragged = false;
+          centerTopIfAuto();
+        });
+        document.querySelector("#alert-demo").addEventListener("click", () => {
+          void emit("bax://battle", {
+            phase: 1, phaseRemaining: 58, remaining: 1858,
+            own: { conquest: 185, destroyed: 5900, zones: 4, conquestStars: 0, conquestChange: null, conquestStarsAtEnd: 0, killStars: 0 },
+            enemy: { conquest: 200, destroyed: 5000, zones: 5, conquestStars: 1, conquestChange: null, conquestStarsAtEnd: 1, killStars: 0 },
+            killLead: 900, killNeed: 100, killSpare: 1899,
+            alertWindow: true,
+            alerts: ["getKills", "limitLosses", "rushZone", "holdZone"],
+            staleSecs: 0,
+          });
+        });
+        document.querySelector("#nuke-demo").addEventListener("click", () => {
+          previewOverlayStage("battle");
+          void emit("bax://battle", {
+            phase: 1, phaseRemaining: 880, remaining: 2680,
+            own: { conquest: 0, destroyed: 0, zones: 3, conquestStars: 0, conquestChange: null, conquestStarsAtEnd: 0, killStars: 0 },
+            enemy: { conquest: 0, destroyed: 0, zones: 3, conquestStars: 0, conquestChange: null, conquestStarsAtEnd: 0, killStars: 0 },
+            killLead: 0, killNeed: 1000, killSpare: 999,
+            alertWindow: false,
+            alerts: [],
+            staleSecs: 0,
+          });
+        });
+      }
+      if (params.has("battle")) window.setTimeout(() => previewBattleSequence(Number(params.get("battle")) || 1), 300);
+      if (params.has("sequence")) window.setTimeout(() => previewRosterSequence(Number(params.get("sequence")) || 1), 300);
+    </script>
+  </body>
+</html>

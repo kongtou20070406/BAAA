@@ -1,0 +1,69 @@
+/*
+ * 热成像皮肤：取热成像瞄准镜的铁虹色板（冷端靛紫，经品红、橙到热端黄白）。底色和面板是低饱和的
+ * 冷紫黑，界面本身保持“冷”；需要注意的东西才“发热”：橙色 #ff8c42 是强调色，最重要的数值用热端的
+ * 黄白 #ffe3a6，对方是热红、本方是冷蓝。品红只出现在分区标题的短竖线上，作为色板中段的记号。
+ * 取值依据见 docs/reference/skins.md。皮肤文件只覆盖 theme.css 里已有的变量（ADR-0014）。
+ */
+
+[data-skin="thermal"] {
+  /* 英文与数字用随应用打包的 Barlow Semi Condensed：比 Inter 窄，名单和悬浮窗能多放几个字；
+     中文与其他皮肤一样用微软雅黑 */
+  --bax-font: "Barlow Semi Condensed", "Microsoft YaHei UI", "Segoe UI", "PingFang SC", system-ui, sans-serif;
+
+  --bax-bg-rgb: 11 10 16;
+  /* 右上角一处热源：橙色核心、品红外圈；左下角是冷的靛蓝。都很淡，只在大面积背景上看得出 */
+  --bax-app-bg:
+    radial-gradient(45% 40% at 100% 0%, rgba(255, 140, 66, 0.07), transparent 70%),
+    radial-gradient(75% 60% at 95% 0%, rgba(194, 65, 138, 0.08), transparent 75%),
+    radial-gradient(70% 60% at 0% 100%, rgba(72, 80, 190, 0.09), transparent 70%),
+    #0b0a10;
+  --bax-surface: #15131c;
+  --bax-surface-2: #1b1824;
+  --bax-surface-solid: #15131c;
+  --bax-fg: #ebe7f2;
+  --bax-soft: #bab3c8;
+  --bax-muted: #958da6;
+  --bax-faint: #5f5870;
+  --bax-border: rgba(235, 231, 242, 0.09);
+  --bax-divider: rgba(235, 231, 242, 0.05);
+
+  --bax-accent: #ff8c42;
+  --bax-on-accent: #1b0d03;
+  --bax-alpha: #5cb3ff;
+  --bax-bravo: #ff4f6d;
+  --bax-friend: #5cb3ff;
+  --bax-foe: #ff4f6d;
+  --bax-good: #5ed6a0;
+  --bax-warn: #f9c74f;
+  --bax-bad: #ff6b5b;
+
+  --bax-radius: 4px;
+  --bax-radius-sm: 3px;
+  --bax-radius-xs: 2px;
+
+  --bax-select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23bab3c8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+
+  /* 悬停、选中、本机玩家都是“加热”，按色板的顺序：底色升到中段的品红，边缘再热一档是橙色窄边。
+     淡橙直接叠在冷紫底上会发褐，所以底色不用强调色。窄边引用强调色，个人改了强调色时跟着变 */
+  --bax-row-hover: rgba(194, 65, 138, 0.09);
+  --bax-selected-bg: rgba(194, 65, 138, 0.15);
+  --bax-selected-edge: var(--bax-accent);
+  --bax-self-bg: rgba(194, 65, 138, 0.12);
+  --bax-self-edge: var(--bax-accent);
+  /* 计时、均分、得分与 ELO 用热端的黄白，和正文的冷白拉开 */
+  --bax-value: #ffe3a6;
+  --bax-overlay-value: #ffe3a6;
+  --bax-brand: var(--bax-accent);
+  --bax-nav-bg: rgba(21, 19, 28, 0.55);
+  --bax-nav-active-bg: rgba(194, 65, 138, 0.13);
+  --bax-nav-active-edge: var(--bax-accent);
+  --bax-heading-mark: 3px;
+  --bax-heading-mark-color: #c2418a;
+
+  /* 锁定时不画边框，悬浮窗只留渐变背景；解锁可拖动时描一圈实线橙边 */
+  --bax-overlay-border: 1px solid transparent;
+  --bax-overlay-unlocked-border: 1px solid color-mix(in srgb, var(--bax-accent) 55%, transparent);
+
+  /* 回放地图换成冷紫黑底、灰阶地形的热成像主题，和面板的底色一致 */
+  --bax-replay-theme: thermal;
+}

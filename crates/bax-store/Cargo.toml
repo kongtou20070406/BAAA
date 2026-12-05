@@ -1,0 +1,26 @@
+[package]
+name = "bax-store"
+description = "BAX 的本地存储：长期库与缓存库"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bax-core.workspace = true
+rusqlite = { workspace = true, features = ["backup"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[features]
+ts = ["dep:ts-rs", "bax-core/ts"]
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

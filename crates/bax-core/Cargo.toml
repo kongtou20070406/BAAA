@@ -1,0 +1,20 @@
+[package]
+name = "bax-core"
+description = "BAX 的领域模型与纯逻辑：对局生命周期、计时、统计口径"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[features]
+# 为界面生成 TypeScript 类型
+ts = ["dep:ts-rs"]
+
+[lints]
+workspace = true

@@ -1,0 +1,153 @@
+html,
+body {
+  background: rgb(var(--bax-bg-rgb));
+  font-size: calc(14px * var(--bax-font-scale));
+  line-height: 1.5;
+}
+
+body {
+  min-height: 100vh;
+  background: var(--bax-app-bg);
+}
+
+main {
+  counter-reset: bax-section;
+}
+
+h2 {
+  margin: 0 0 calc(12px * var(--bax-density));
+  font-size: calc(15px * var(--bax-font-scale));
+  font-weight: 600;
+  font-stretch: var(--bax-heading-stretch);
+  counter-increment: bax-section;
+}
+
+/* 皮肤可以在分区标题前加一道短竖线（--bax-heading-mark），默认宽度为 0；
+   也可以放一个编号（--bax-heading-index），默认是空串，竖线的尺寸不受影响 */
+h2::before {
+  content: "";
+  display: inline-block;
+  min-width: var(--bax-heading-mark);
+  height: 0.8em;
+  margin-right: calc(var(--bax-heading-mark) * 2.5);
+  background: var(--bax-heading-mark-color);
+  vertical-align: -0.05em;
+  color: var(--bax-heading-index-color);
+  font-family: var(--bax-mono);
+  font-size: var(--bax-heading-index-size);
+  font-weight: 500;
+  font-stretch: normal;
+  line-height: 0.8em;
+  white-space: pre;
+}
+
+/* 只有同级还有其他带标题的面板时才显示分区编号。 */
+.card:has(~ .card h2) h2::before,
+.card:has(h2) ~ .card h2::before {
+  content: var(--bax-heading-index);
+}
+
+/* 只改列标题；表体里的 th 是玩家名这类行标题，不跟着变 */
+thead th {
+  font-family: var(--bax-label-font);
+  letter-spacing: var(--bax-label-spacing);
+  text-transform: var(--bax-label-transform);
+}
+
+h3 {
+  margin: calc(20px * var(--bax-density)) 0 calc(8px * var(--bax-density));
+  font-size: calc(13px * var(--bax-font-scale));
+  font-weight: 600;
+  color: var(--bax-muted);
+}
+
+.card {
+  background: var(--bax-surface);
+  border: 1px solid var(--bax-border);
+  border-radius: var(--bax-radius);
+  box-shadow: var(--bax-card-shadow);
+  padding: calc(16px * var(--bax-density));
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--bax-density));
+  flex-wrap: wrap;
+}
+
+.hint {
+  color: var(--bax-muted);
+  font-size: calc(12px * var(--bax-font-scale));
+}
+
+.error {
+  color: var(--bax-bad);
+  font-size: calc(12px * var(--bax-font-scale));
+}
+
+.ok {
+  color: var(--bax-good);
+  font-size: calc(12px * var(--bax-font-scale));
+}
+
+input[type="range"],
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--bax-accent);
+}
+
+input[type="text"],
+input[type="search"] {
+  padding: 5px 8px;
+  border: 1px solid var(--bax-border);
+  border-radius: var(--bax-radius-sm);
+  background: var(--bax-surface-2);
+  box-shadow: var(--bax-field-shadow);
+  outline: none;
+}
+
+input[type="text"]:focus,
+input[type="search"]:focus {
+  border-color: var(--bax-accent);
+}
+
+button {
+  padding: 5px 12px;
+  border: 1px solid var(--bax-border);
+  border-radius: var(--bax-radius-sm);
+  background: var(--bax-surface-2);
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--bax-accent);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.filters select.dropdown-trigger,
+.filters summary.dropdown-trigger {
+  appearance: none;
+  padding-right: 28px;
+  background-image: var(--bax-select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 14px 14px;
+}
+
+tbody > tr:not(.units-row):hover > td,
+tbody > tr:not(.units-row):focus-within > td,
+.reading-row:hover {
+  background: var(--bax-row-hover);
+}
+
+button.primary {
+  background: var(--bax-accent);
+  border-color: var(--bax-accent);
+  color: var(--bax-on-accent);
+  font-weight: 600;
+}

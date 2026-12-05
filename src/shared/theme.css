@@ -1,0 +1,200 @@
+/*
+ * 经典皮肤。界面的颜色、字体与圆角都通过这些变量控制，其他皮肤（src/shared/skins/）只覆盖变量，
+ * 不写选择器规则（ADR-0014）。变量写在 [data-skin] 上而不只是 :root，设置页的皮肤预览块
+ * 可以就地套用任一皮肤。变量的用途见 docs/reference/skins.md。
+ */
+
+/* ---------------------------------------------------------------- 基础变量 */
+
+:root,
+[data-skin="default"] {
+  --bax-font: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  --bax-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+
+  /* 底色用 RGB 三元组，方便和不透明度组合（悬浮窗） */
+  --bax-bg-rgb: 14 17 22;
+  --bax-surface: #161b22;
+  --bax-surface-2: #1d232c;
+  --bax-fg: #e6e9ee;
+  --bax-soft: #a2abb7;
+  --bax-muted: #8b949e;
+  --bax-faint: #5b636d;
+  --bax-border: rgb(255 255 255 / 0.09);
+  --bax-divider: rgb(255 255 255 / 0.05);
+
+  --bax-accent: #4cc2ff;
+  --bax-on-accent: #06121a;
+  --bax-alpha: #5ea8ff;
+  --bax-bravo: #ff8f6b;
+  /* 知道本机在哪一队时按敌我着色，不再按 Alpha/Bravo */
+  --bax-friend: #5ea8ff;
+  --bax-foe: #ff7a6b;
+  --bax-good: #5fd38d;
+  --bax-warn: #f2c14e;
+  --bax-bad: #f0616d;
+
+  /* 面板、控件与列表行、标签与小块 */
+  --bax-radius: 8px;
+  --bax-radius-sm: 6px;
+  --bax-radius-xs: 4px;
+
+  --bax-select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23a2abb7' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* ---------------------------------------------------------------- 个人调整
+
+   字号倍数与间距系数来自设置（src/shared/appearance.ts），由 skin.ts 写在 <html> 的行内样式上，
+   主窗口的样式用 calc(12px * var(--bax-font-scale)) 和 calc(16px * var(--bax-density)) 这样的写法引用。
+   只写在 :root 上：皮肤预览块带着自己的 data-skin，也要沿用当前的字号。悬浮窗另有缩放，不引用这两个变量。 */
+
+:root {
+  --bax-font-scale: 1;
+  --bax-density: 1;
+}
+
+/* ---------------------------------------------------------------- 组件变量：默认由基础变量推出，皮肤可以单独覆盖 */
+
+:root,
+[data-skin] {
+  /* 主窗口背景；吸顶区域需要不透明的面板色 */
+  --bax-app-bg: rgb(var(--bax-bg-rgb));
+  --bax-surface-solid: var(--bax-surface);
+  --bax-row-hover: color-mix(in srgb, var(--bax-accent) 8%, transparent);
+  /* 列表里选中的一项 */
+  --bax-selected-bg: color-mix(in srgb, var(--bax-accent) 12%, transparent);
+  --bax-selected-edge: transparent;
+  /* 名单里的本机玩家 */
+  --bax-self-bg: color-mix(in srgb, var(--bax-accent) 10%, transparent);
+  --bax-self-edge: transparent;
+  /* 计时、均分、ELO 这类最重要的数值 */
+  --bax-value: var(--bax-fg);
+  /* 悬浮窗里的计时与对局状态、两队均分；默认同上 */
+  --bax-overlay-value: var(--bax-value);
+  --bax-brand: var(--bax-accent);
+  --bax-nav-bg: var(--bax-surface);
+  --bax-nav-active-bg: var(--bax-surface-2);
+  --bax-nav-active-edge: transparent;
+  --bax-nav-active-edge-width: 2px;
+  /* 分区标题前的短竖线，宽度为 0 时不显示 */
+  --bax-heading-mark: 0px;
+  --bax-heading-mark-color: var(--bax-accent);
+  --bax-overlay-border: 1px solid var(--bax-border);
+  --bax-overlay-unlocked-border: 1px dashed color-mix(in srgb, var(--bax-accent) 60%, transparent);
+
+  /* 以下供需要更多结构与装饰的皮肤覆盖，默认值不改变现状：不显示、为空或等于原来写死的值 */
+
+  /* 强调色作文字时的颜色。高饱和的强调色适合填充却不够 4.5:1 时，皮肤给一个更深的同色相；
+     个人改了强调色时两者一起改（appearance.ts） */
+  --bax-accent-text: var(--bax-accent);
+  /* 导航栏宽度（乘字号倍数），以及导航栏里的一套文字与控件颜色：皮肤可以把导航栏做成深色侧板 */
+  --bax-nav-width: 168px;
+  --bax-nav-fg: var(--bax-fg);
+  --bax-nav-muted: var(--bax-muted);
+  --bax-nav-surface: var(--bax-surface-2);
+  --bax-nav-border: var(--bax-border);
+  --bax-nav-bad: var(--bax-bad);
+  /* 每页顶部的刊头（页码、页名与英文代号），none 时不显示 */
+  --bax-masthead: none;
+  /* 悬浮窗标题行：背景、是否铺满到面板边缘（0 或 1），以及标题行里的一套文字与控件颜色 */
+  --bax-overlay-head-bg: transparent;
+  --bax-overlay-head-bleed: 0;
+  --bax-overlay-head-fg: var(--bax-fg);
+  --bax-overlay-head-muted: var(--bax-muted);
+  --bax-overlay-head-surface: var(--bax-surface-2);
+  --bax-overlay-head-good: var(--bax-good);
+  --bax-overlay-head-warn: var(--bax-warn);
+  --bax-overlay-head-value: var(--bax-overlay-value);
+
+  /* 卡片外沿、输入框的凹陷、导航栏与主区之间的接缝（第二条边），都是 box-shadow */
+  --bax-card-shadow: none;
+  --bax-field-shadow: none;
+  --bax-nav-shadow: none;
+  /* 导航项前的编号；none 时不生成，可以写 counter(bax-nav, decimal-leading-zero) */
+  --bax-nav-index: none;
+  /* 分区标题前的编号，与短竖线共用一个伪元素：默认空串，只显示竖线。可以写 counter(bax-section, …) */
+  --bax-heading-index: "";
+  --bax-heading-index-color: var(--bax-muted);
+  --bax-heading-index-size: 1em;
+  /* 分区标题、BAX 字样与悬浮窗计时的字宽，需要字体有宽度轴 */
+  --bax-heading-stretch: normal;
+  --bax-display-stretch: normal;
+  --bax-brand-size: 18px;
+  --bax-brand-spacing: 0.08em;
+  /* BAX 字样下方的一行说明与它上沿的色带；说明为 none 时两者都不显示 */
+  --bax-brand-caption: none;
+  --bax-brand-ribbon: none;
+  /* 表头文字 */
+  --bax-label-font: var(--bax-font);
+  --bax-label-spacing: normal;
+  --bax-label-transform: none;
+  /* 原色图片（专精徽章、单位剪影）在面板上的滤镜；出兵时间线标记里的单色剪影与文字的颜色 */
+  --bax-icon-filter: none;
+  --bax-glyph: #fff;
+  --bax-glyph-filter: brightness(0) invert(1);
+  /* 玩家标签、平局、样本提示与蛆指数五档（神、大腿、平均、小蛆、大蛆）的文字色 */
+  --bax-badge: #f2c14e;
+  --bax-unit-preference: #86d99a;
+  --bax-danger: #ff7575;
+  --bax-info: #77baff;
+  --bax-draw: #f2c14e;
+  --bax-caution: #f4a261;
+  --bax-tier-1: #64db90;
+  --bax-tier-2: #afd363;
+  --bax-tier-3: #f2cd62;
+  --bax-tier-4: #ffa465;
+  --bax-tier-5: #ff7379;
+  /* 单一数据系列（雷达图、ELO 走势、专精占比条）与正文里的链接；默认跟随强调色 */
+  --bax-data: var(--bax-accent);
+  --bax-link: var(--bax-accent);
+  /* 原生下拉列表的配色 */
+  --bax-color-scheme: dark;
+  /* 悬浮窗叠在游戏画面上，重要数字靠一圈与底色相反的晕边保持可读 */
+  --bax-overlay-halo: 0 1px 2px rgb(0 0 0 / 95%), 0 0 3px rgb(0 0 0 / 75%);
+  /* 悬浮窗背景向左淡出的深度：1 完全按设置，0 不淡出。浅色底半透明叠在游戏上会发灰，可以调小 */
+  --bax-overlay-fade-depth: 1;
+  /* 悬浮窗解锁（可拖动）时面板上沿的一条标记，none 时不显示 */
+  --bax-overlay-service-mark: none;
+
+  /* 比赛记录里的对局回放（src/main/replay-skin.css）。时间轴、导出对话框与轨迹图设置直接用上面的变量；
+     叠在回放地图上的读数与菜单（地图名、图例、跟随、单位名、击毁报幕、右上角选项、摧毁列表）用下面这一组。
+     回放地图总是深色，所以默认取皮肤自己的面板与文字，浅色皮肤要另给一组深色值 */
+  --bax-replay-hud-bg: var(--bax-surface);
+  --bax-replay-hud-surface: var(--bax-surface-2);
+  --bax-replay-hud-fg: var(--bax-fg);
+  --bax-replay-hud-soft: var(--bax-soft);
+  --bax-replay-hud-border: var(--bax-border);
+  --bax-replay-hud-warn: var(--bax-warn);
+  /* 回放画面上的队伍色（单位、轨迹、目标区与读数里的名字）。默认就是队伍色；浅色皮肤的队伍色偏暗，
+     在深色地图上要另给同色相的亮色。个人改了本方、对方颜色时这几个一起改（appearance.ts） */
+  --bax-replay-friend: var(--bax-friend);
+  --bax-replay-foe: var(--bax-foe);
+  --bax-replay-alpha: var(--bax-alpha);
+  --bax-replay-bravo: var(--bax-bravo);
+  /* 回放地图用哪套回放主题，取 src/replay/theme.ts 里的 id */
+  --bax-replay-theme: briefing;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  font-family: var(--bax-font);
+  color: var(--bax-fg);
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}

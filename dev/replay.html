@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>预览：对局回放的视觉与模型</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <header class="bar">
+      <div class="brand"><span class="mark" aria-hidden="true"></span>BAX<span class="sep"></span><span>对局回放 · 视觉预览</span></div>
+      <nav class="tabs" role="tablist">
+        <button role="tab" id="tab-scene" aria-selected="true">地图场景</button>
+        <button role="tab" id="tab-models" aria-selected="false">单位模型</button>
+      </nav>
+      <label class="theme">主题 <select id="theme"></select></label>
+      <span class="fiction" id="data-note">虚构数据</span>
+    </header>
+
+    <main>
+      <section id="scene-view" class="scene">
+        <div id="stage"></div>
+        <div id="labels" aria-hidden="true"></div>
+        <div class="map-title"><p id="mapKicker">演示地图</p><h1 id="mapName">河谷镇</h1><span id="mapNote">程序生成 · 6 × 6 km</span></div>
+        <div class="view-switch" role="group" aria-label="机位">
+          <button id="view-local" aria-pressed="true">局部</button><button id="view-wide" aria-pressed="false">全图</button><button id="view-top" aria-pressed="false">俯视</button>
+        </div>
+        <div class="legend" id="legend"></div>
+        <div class="caption" id="caption" hidden></div>
+        <p class="status" id="status" role="status"></p>
+      </section>
+
+      <aside class="panel">
+        <section>
+          <h2>场景</h2>
+          <div class="seg" role="radiogroup" aria-label="场景">
+            <button data-scenario="skirmish" aria-pressed="true">遭遇战</button>
+            <button data-scenario="lineup" aria-pressed="false">列阵对照</button>
+            <button data-scenario="stress" aria-pressed="false">压力</button>
+            <button data-scenario="match" aria-pressed="false">实际对局</button>
+          </div>
+          <label class="row" id="stress-row" hidden>单位数量
+            <select id="stress-count"><option>300</option><option selected>1000</option><option>3000</option></select>
+          </label>
+          <label class="row" id="match-row" hidden>对局
+            <select id="match"></select>
+          </label>
+          <label class="row" id="observer-row" hidden>观察者
+            <select id="observer"></select>
+          </label>
+          <label class="row">地图
+            <select id="map-source"><option value="demo">程序地形（虚构）</option></select>
+          </label>
+        </section>
+        <section>
+          <h2>图层</h2>
+          <div class="toggles">
+            <label><input type="checkbox" id="opt-pads" checked> 脚下光斑</label>
+            <label><input type="checkbox" id="opt-trails" checked> 近期轨迹</label>
+            <label><input type="checkbox" id="opt-shots" checked> 射弹与开火</label>
+            <label hidden><input type="checkbox" id="opt-bullets" checked> 枪弹曳光</label>
+            <label hidden><input type="checkbox" id="opt-cover" checked> 林地淡化</label>
+            <label hidden><input type="checkbox" id="opt-garrison" checked> 驻守建筑</label>
+          </div>
+        </section>
+        <section class="unit-card" id="unit-card">
+          <h2>选中单位</h2>
+          <p class="empty" id="unit-empty">点选地图上的单位。悬停显示名称。</p>
+          <div id="unit-body" hidden>
+            <strong id="unit-name"></strong>
+            <span id="unit-owner"></span>
+            <dl><dt>兵种</dt><dd id="unit-kind"></dd><dt>实例编号</dt><dd id="unit-id"></dd><dt>状态</dt><dd id="unit-life"></dd></dl>
+          </div>
+        </section>
+        <section>
+          <h2>开销</h2>
+          <dl class="stats" id="stats"></dl>
+          <p class="note" id="stats-note" hidden>导弹按回放里的实体轨迹绘制；其余射弹没有轨迹记录，弹道由射手、目标和弹药初速推算。</p>
+        </section>
+        <details>
+          <summary>操作</summary>
+          <p>左键拖动旋转，中键、右键或 Shift 拖动平移，滚轮缩放。空格播放暂停，← → 微调一秒（实际对局五秒）。</p>
+        </details>
+      </aside>
+    </main>
+
+    <footer class="transport" id="transport">
+      <button id="play" aria-label="播放"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.2 2.8a.65.65 0 0 1 .98-.56l8.2 5.2a.65.65 0 0 1 0 1.12l-8.2 5.2a.65.65 0 0 1-.98-.56V2.8Z"/></svg></button>
+      <time id="clock">00:00</time><span class="end" id="end">/ 01:30</span>
+      <button id="speed" aria-label="播放倍速">1×</button>
+      <div class="timeline"><div id="pins"></div><input id="seek" type="range" min="0" max="90" step="0.05" value="0" aria-label="比赛时间"></div>
+    </footer>
+
+    <script type="module" src="/src/dev/replay-preview.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,22 @@
+/* 内置皮肤。要在 theme.css 之后引入：皮肤覆盖组件变量时，同等优先级的规则以后出现的为准。 */
+
+/* 断箭皮肤的英文字体 Inter，随应用打包（SIL OFL 1.1，见 NOTICE.md）。只有页面用到这个字体时才加载，
+   按文字所属的字符集分块，中文不在其中 */
+@import "@fontsource-variable/inter";
+
+/* 热成像皮肤的英文字体 Barlow Semi Condensed（SIL OFL 1.1，见 NOTICE.md）。静态字体，按界面用到的
+   四个字重分别引入；同样按字符集分块，只在页面用到时加载 */
+@import "@fontsource/barlow-semi-condensed/400.css";
+@import "@fontsource/barlow-semi-condensed/500.css";
+@import "@fontsource/barlow-semi-condensed/600.css";
+@import "@fontsource/barlow-semi-condensed/700.css";
+
+/* 轨道皮肤的英文字体 Archivo（SIL OFL 1.1，见 NOTICE.md）。引入带宽度轴的可变字体，标题与计时用加宽
+   字形；技术标注用 IBM Plex Mono（SIL OFL 1.1），引入 400、500 两个字重。都按字符集分块，用到时才加载 */
+@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
+@import "./broken-arrow.css";
+@import "./thermal.css";
+@import "./orbital.css";

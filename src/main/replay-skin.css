@@ -1,0 +1,45 @@
+/*
+ * 比赛记录里的对局回放跟随当前皮肤（ADR-0014 补充、docs/reference/replay-visuals.md#界面配色）。
+ * 回放查看器与独立网页 BA-Briefing 共用（src/replay/viewer.css），那边只引用 --rv-* 变量、默认值是网页版的外观；
+ * 这里把它们全部接到皮肤变量上，查看器本身不引用 BAX 的样式。
+ *   界面层（时间轴、导出对话框、轨迹图设置）用全局的一套，浅色皮肤这里就是浅色。
+ *   画面层（叠在回放地图上的读数与菜单、时间轴上弹出的摧毁列表）用 --bax-replay-hud-*，总是深色。
+ * 画面上的队伍色不走 CSS：MatchReplayView 把战报配色里的队伍色换成 --bax-replay-alpha 等。
+ * --rv-bg 是地图底色，来自回放主题（--bax-replay-theme），不在这里设。
+ * tests/skins.test.mjs 检查 viewer.css 声明的每个变量在这里都接上了。
+ */
+
+.bax-replay .rv {
+  --rv-font: var(--bax-font);
+  --rv-mono: var(--bax-mono);
+  --rv-radius-lg: var(--bax-radius);
+  --rv-radius: var(--bax-radius-sm);
+  --rv-radius-sm: var(--bax-radius-xs);
+  --rv-radius-xs: min(2px, var(--bax-radius-xs));
+  --rv-accent: var(--bax-accent);
+
+  --rv-hud: var(--bax-replay-hud-bg);
+  --rv-hud-2: var(--bax-replay-hud-surface);
+  --rv-hud-fg: var(--bax-replay-hud-fg);
+  --rv-hud-soft: var(--bax-replay-hud-soft);
+  --rv-hud-line: var(--bax-replay-hud-border);
+  --rv-hud-warn: var(--bax-replay-hud-warn);
+
+  --rv-scheme: var(--bax-color-scheme);
+  --rv-surface: var(--bax-surface);
+  --rv-surface-2: var(--bax-surface-2);
+  --rv-fg: var(--bax-fg);
+  --rv-soft: var(--bax-soft);
+  --rv-muted: var(--bax-muted);
+  --rv-border: var(--bax-border);
+  /* 播放、生成视频与进度条都是主要操作，用强调色；摧毁柱是数据，平时用中性色，悬停时才亮成强调色 */
+  --rv-primary: var(--bax-accent);
+  --rv-on-primary: var(--bax-on-accent);
+  --rv-action: var(--bax-accent);
+  --rv-on-action: var(--bax-on-accent);
+  --rv-progress: var(--bax-accent);
+  --rv-track: var(--bax-faint);
+  --rv-heat: var(--bax-muted);
+  /* 与战报预览的对话框相同 */
+  --rv-backdrop: #080c12d9;
+}
