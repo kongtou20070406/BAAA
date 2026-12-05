@@ -303,12 +303,27 @@ const drawerBox = ref<HTMLElement | null>(null);
 // 局内战术辅助抽屉 + 被动防 SEAD 雷达节拍器 + 手动快捷冷却芯片（100% EAC 安全）
 type TacticalDrawer = "unit-lookup" | "map-brief" | "threat-deck";
 const activeDrawer = ref<TacticalDrawer | null>(null);
+const tacticalBarOpen = ref(false);
 const radarPacer = ref(createRadarPacer());
 const manualTimers = ref<ManualCooldownTimer[]>([]);
 const radarPacerView = computed(() => evaluateRadarPacer(radarPacer.value, now.value));
+const tacticalStripShown = computed(() =>
+  !hudCover.value || tacticalBarOpen.value || activeDrawer.value != null || radarPacer.value.active || manualTimers.value.length > 0,
+);
+const hotkeyErrors = computed(() => status.value?.hotkeyErrors ?? []);
 
+function syncInputFocus(drawer: TacticalDrawer | null) {
+  // 仅在需要键盘输入的兵种速查抽屉激活时临时请求可逆焦点；关闭抽屉立刻归还焦点给游戏
+  void commands.setOverlayInputFocus(drawer === "unit-lookup").catch(() => {});
+}
 function toggleDrawer(which: TacticalDrawer) {
   activeDrawer.value = activeDrawer.value === which ? null : which;
+  syncInputFocus(activeDrawer.value);
+}
+function closeDrawer() {
+  if (activeDrawer.value == null) return;
+  activeDrawer.value = null;
+  syncInputFocus(null);
 }
 function handleRadarPacerToggle() {
   radarPacer.value = toggleRadarPacer(radarPacer.value, Date.now());
@@ -325,7 +340,7 @@ watch(now, (ts) => {
   const kept = pruneExpiredTimers(manualTimers.value, ts, 10);
   if (kept.length !== manualTimers.value.length) manualTimers.value = kept;
 });
-watch([activeDrawer, () => radarPacer.value.active, () => manualTimers.value.length], async () => {
+watch([activeDrawer, tacticalBarOpen, () => radarPacer.value.active, () => manualTimers.value.length, () => hotkeyErrors.value.length], async () => {
   await nextTick();
   relayout();
 });
@@ -443,14 +458,18 @@ const toggleAir = async () => {
   window.setTimeout(reportHotspot, 450);
 };
 // 对局中的布局：侧栏，或盖住游戏顶部计分栏的横条。设置页最上方是同一个开关。
-const toggleLayout = () => run(() => saveSetting(appearance.value, "ui.overlay", { coverTopHud: !appearance.value.coverTopHud }));
+const toggleLayout = async () => {
+  await run(() => saveSetting(appearance.value, "ui.overlay", { coverTopHud: !appearance.value.coverTopHud }));
+  window.setTimeout(reportHotspot, 520);
+};
 const dismissEnemyAir = async (key: string) => {
   await run(() => commands.dismissEnemyAirTimer(key));
   window.setTimeout(reportHotspot, 120);
 };
-const toggleExpanded = () => {
+const toggleExpanded = async () => {
   setExpanded(!expanded.value);
-  return run(() => saveSetting(appearance.value, "ui.overlay", { expanded: expanded.value }));
+  await run(() => saveSetting(appearance.value, "ui.overlay", { expanded: expanded.value }));
+  window.setTimeout(reportHotspot, 520);
 };
 
 // ---------------------------------------------------------------- 锁定后锁按钮仍可点
@@ -477,14 +496,20 @@ function reportHotspot() {
   }
   if (hudCover.value) {
     pushEl(panel.value?.querySelector(".cover-air"));
+    pushEl(panel.value?.querySelector(".cover-tactical"));
     pushEl(panel.value?.querySelector(".cover-expand"));
   }
-  tacticalBox.value?.querySelectorAll("button").forEach(el => pushEl(el));
+  if (tacticalStripShown.value) {
+    tacticalBox.value?.querySelectorAll("button").forEach(el => pushEl(el));
+  }
   if (radarPacer.value.active) {
     pushEl(panel.value?.querySelector(".radar-pacer-banner"));
   }
   if (activeDrawer.value) {
     pushEl(drawerBox.value);
+  }
+  if (hotkeyErrors.value.length) {
+    pushEl(panel.value?.querySelector(".hotkey-warn-bar"));
   }
   const key = JSON.stringify([hotspot, extra]);
   if (key === lastHotspot) return;
@@ -512,6 +537,7 @@ let tipOpen = false;
 let baseScreenTop = 0;
 let tipWorkHeight = screen.availHeight;
 let fitting = false;
+let fitDirty = false;
 
 provide(overlayTooltipKey, {
   bounds() {
@@ -550,23 +576,31 @@ function onWindowResize() {
 async function fitWindow() {
   const el = root.value ?? panel.value;
   if (!el || !snapshot.value) return;
+  if (fitting) {
+    fitDirty = true;
+    return;
+  }
   const rect = el.getBoundingClientRect();
   const width = Math.ceil(rect.width);
   const height = Math.ceil(rect.height + tipTop.value + tipBottom);
   const inset = tipOpen ? tipTop.value : null;
   const key = `${width}x${height}/${inset}`;
-  if (fitting) return;
   if (key === lastSize || width === 0 || height === 0) return;
   lastSize = key;
   // 由外壳改大小：开启吸附边缘时要和位置一起算（贴着下边展开时保持贴边）
   fitting = true;
+  fitDirty = false;
   try {
     await commands.fitOverlay(width, height, inset);
   } catch {
     lastSize = "";
   } finally {
     fitting = false;
-    if (lastSize) void fitWindow();
+    reportHotspot();
+    if (fitDirty) {
+      fitDirty = false;
+      void fitWindow();
+    }
   }
 }
 
@@ -579,6 +613,13 @@ let unlistenHover: (() => void) | null = null;
 let unlistenCover: (() => void) | null = null;
 let unlistenAction: (() => void) | null = null;
 
+function onOverlayKeydown(event: KeyboardEvent) {
+  if (event.key === "Escape" && activeDrawer.value != null) {
+    event.preventDefault();
+    closeDrawer();
+  }
+}
+
 onMounted(async () => {
   mounted = true;
   observer = new ResizeObserver(() => { cancelAnimationFrame(layoutFrame); layoutFrame = requestAnimationFrame(relayout); });
@@ -586,6 +627,7 @@ onMounted(async () => {
   else if (panel.value) observer.observe(panel.value);
   // 换到缩放比例不同的显示器时 devicePixelRatio 会变
   window.addEventListener("resize", onWindowResize);
+  window.addEventListener("keydown", onOverlayKeydown);
   const win = getCurrentWebviewWindow();
   unlistenHover = await win.listen<boolean>("bax://overlay-lock-hover", (event) => {
     lockHot.value = event.payload;
@@ -607,6 +649,8 @@ onUnmounted(() => {
   observer?.disconnect();
   cancelAnimationFrame(layoutFrame);
   window.removeEventListener("resize", onWindowResize);
+  window.removeEventListener("keydown", onOverlayKeydown);
+  syncInputFocus(null);
   unlistenHover?.();
   unlistenCover?.();
   unlistenAction?.();
@@ -627,7 +671,6 @@ watch(appearance, () => requestAnimationFrame(relayout));
     ref="panel"
     class="panel"
     :class="{ unlocked: !locked, 'hud-cover': hudCover, alerting: activeAlert, 'automatic-motion': automaticMotion, 'no-motion': !appearance.animations }"
-    :data-tauri-drag-region="hudCover && !locked ? '' : undefined"
     :style="{
       '--bax-opacity': hudCover ? 1 : appearance.opacity,
       '--bax-fade-position': `${hudCover ? 0 : appearance.fadePosition * 100}%`,
@@ -636,9 +679,12 @@ watch(appearance, () => requestAnimationFrame(relayout));
       top: tipTop / hudZoom + 'px',
       maxHeight: workArea.height / hudZoom + 'px',
     }"
+    @scroll="reportHotspot"
+    @transitionend="reportHotspot"
   >
     <div v-if="hudCover" class="cover-tools">
       <button v-if="airShown" class="cover-air" :class="{ open: !appearance.airMinimized }" :title="appearance.airMinimized ? '展开空军面板' : '收起空军面板'" :aria-expanded="!appearance.airMinimized" @click="toggleAir">空</button>
+      <button class="cover-tactical" :class="{ open: tacticalStripShown }" :title="tacticalStripShown ? '收起战术工具条' : '展开战术工具条（查兵/地图/威胁/雷达节拍）'" :aria-expanded="tacticalStripShown" @click="tacticalBarOpen = !tacticalBarOpen">战</button>
       <button class="cover-expand" :title="expanded ? '收起名单' : '展开名单'" :aria-expanded="expanded" @click="toggleExpanded">
         <svg viewBox="0 0 16 16" aria-hidden="true">
           <path class="expand-chevron" :class="{ expanded }" d="M3.5 6L8 10.5L12.5 6" />
@@ -824,7 +870,7 @@ watch(appearance, () => requestAnimationFrame(relayout));
       <AirPanel v-if="air" :air="air" :minimized="appearance.airMinimized" @toggle="toggleAir" @dismiss="dismissEnemyAir" />
     </div></div>
 
-    <div ref="tacticalBox" class="tactical-strip">
+    <div v-if="tacticalStripShown" ref="tacticalBox" class="tactical-strip">
       <button type="button" class="tac-chip" :class="{ active: activeDrawer === 'unit-lookup' }" title="1.3.0 兵种光学/互见速查（Ctrl+Alt+U）" @click="toggleDrawer('unit-lookup')">查兵</button>
       <button type="button" class="tac-chip" :class="{ active: activeDrawer === 'map-brief' }" title="地图点位与边缘 ETA 速查（Ctrl+Alt+M）" @click="toggleDrawer('map-brief')">地图</button>
       <button type="button" class="tac-chip" :class="{ active: activeDrawer === 'threat-deck' }" title="敌方专精威胁与己方全 7 类卡组冷却" @click="toggleDrawer('threat-deck')">威胁/卡组</button>
@@ -850,6 +896,16 @@ watch(appearance, () => requestAnimationFrame(relayout));
       >{{ t.label }} {{ isManualTimerDone(t, now) ? '已到' : `${manualTimerRemainingSecs(t, now)}s` }} ×</button>
     </div>
 
+    <button
+      v-if="hotkeyErrors.length"
+      type="button"
+      class="hotkey-warn-bar"
+      :title="hotkeyErrors.join('\n')"
+      @click="run(commands.openMainWindow)"
+    >
+      ⚠ {{ hotkeyErrors.length }} 项快捷键注册冲突（点此打开主窗口修改）
+    </button>
+
     <div
       v-if="radarPacer.active"
       class="radar-pacer-banner"
@@ -862,14 +918,14 @@ watch(appearance, () => requestAnimationFrame(relayout));
       <span class="pacer-msg num">{{ radarPacerView.message }}</span>
     </div>
 
-    <div v-if="activeDrawer" ref="drawerBox" class="tactical-drawer">
+    <div v-if="activeDrawer" ref="drawerBox" class="tactical-drawer" @scroll="reportHotspot">
       <div class="drawer-head">
         <strong>
-          {{ activeDrawer === 'unit-lookup' ? '兵种光学 / 互见速查 (Ctrl+Alt+U)' : activeDrawer === 'map-brief' ? '地图战术速查 (Ctrl+Alt+M)' : '敌方专精威胁 & 己方卡组' }}
+          {{ activeDrawer === 'unit-lookup' ? '兵种光学 / 互见速查 (Esc 关闭)' : activeDrawer === 'map-brief' ? '地图战术速查 (Esc 关闭)' : '敌方专精威胁 & 己方卡组 (Esc 关闭)' }}
         </strong>
-        <button type="button" class="drawer-close" title="关闭战术抽屉" @click="activeDrawer = null">×</button>
+        <button type="button" class="drawer-close" title="关闭战术抽屉 (Esc)" @click="closeDrawer">×</button>
       </div>
-      <UnitLookupPanel v-if="activeDrawer === 'unit-lookup'" compact />
+      <UnitLookupPanel v-if="activeDrawer === 'unit-lookup'" compact autofocus @request-focus="syncInputFocus('unit-lookup')" />
       <MapBriefCard v-else-if="activeDrawer === 'map-brief'" :map-name="displayMap" compact />
       <ThreatDeckCard v-else-if="activeDrawer === 'threat-deck'" :match="current" compact />
     </div>
@@ -1012,7 +1068,8 @@ watch(appearance, () => requestAnimationFrame(relayout));
   line-height: 1;
   cursor: pointer;
 }
-.cover-tools .cover-air.open {
+.cover-tools .cover-air.open,
+.cover-tools .cover-tactical.open {
   background: color-mix(in srgb, var(--bax-friend) 22%, transparent);
   color: var(--bax-friend);
 }
@@ -1552,7 +1609,22 @@ header {
   background: color-mix(in srgb, var(--bax-surface) 95%, transparent);
   display: grid;
   gap: 6px;
+  max-height: min(340px, 42vh);
+  overflow-y: auto;
 }
+.hotkey-warn-bar {
+  margin-top: 4px;
+  padding: 3px 7px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid color-mix(in srgb, var(--bax-warn) 60%, transparent);
+  border-radius: var(--bax-radius-xs);
+  background: color-mix(in srgb, var(--bax-warn) 16%, transparent);
+  color: var(--bax-warn);
+  font-size: 10px;
+  cursor: pointer;
+}
+.hotkey-warn-bar:hover { background: color-mix(in srgb, var(--bax-warn) 26%, transparent); }
 .drawer-head {
   display: flex;
   align-items: center;

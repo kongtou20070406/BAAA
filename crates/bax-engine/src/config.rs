@@ -93,7 +93,7 @@ pub fn default_data_dir() -> Option<PathBuf> {
     let app_data = non_empty("LOCALAPPDATA")
         .or_else(|| non_empty("HOME").map(|home| home.join(".local/share")));
     resolve_data_dir(
-        non_empty("BAAA_DATA_DIR").or_else(|| non_empty("BAX_DATA_DIR")),
+        non_empty("BAAA_DATA_DIR"),
         exe.as_deref().and_then(Path::parent),
         app_data,
     )
@@ -108,10 +108,7 @@ fn resolve_data_dir(
         .or_else(|| {
             let dir = executable_dir?;
             let data = dir.join("data");
-            (dir.join("baaa.portable").is_file()
-                || dir.join("bax.portable").is_file()
-                || store_path(&data).is_file())
-            .then_some(data)
+            (dir.join("baaa.portable").is_file() || store_path(&data).is_file()).then_some(data)
         })
         .or_else(|| app_data.map(|dir| dir.join("BAAA")))
 }

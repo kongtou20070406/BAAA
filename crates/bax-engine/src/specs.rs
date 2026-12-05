@@ -33,6 +33,14 @@ pub(crate) fn spec_name(id: u32) -> String {
         .unwrap_or_else(|| format!("专精 #{id}"))
 }
 
+pub(crate) fn is_known_spec(id: u32) -> bool {
+    NAMES.contains_key(&id) || CATALOG.countries.contains_key(&id)
+}
+
+pub(crate) fn all_specs() -> Vec<(u32, String)> {
+    NAMES.iter().map(|(&id, name)| (id, name.clone())).collect()
+}
+
 pub(crate) fn spec_unit_ids(spec_id: u32) -> Vec<u32> {
     CATALOG
         .units

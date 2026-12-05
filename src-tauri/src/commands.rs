@@ -6,9 +6,9 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use bax_core::{MatchId, PlayerId, ReminderPreset, ReminderRule};
-use bax_engine::cooldowns::{self, DeckCooldownEstimate};
+use bax_engine::cooldowns::{self, DeckCooldownEstimate, DeckCooldownSource};
 use bax_engine::diag::{self, ExportOptions};
-use bax_engine::threat_brief::{self, ThreatBrief};
+use bax_engine::threat_brief::{self, SpecOption, ThreatBrief};
 use bax_engine::unit_catalog::{self, SpottingQuery, SpottingResult, UnitSpec};
 use bax_engine::{
     CommandError, HistoryRow, ImportSummary, MatchReportView, PlayerDetail, PlayerHit, Snapshot,
@@ -363,7 +363,15 @@ pub fn get_overlay_cover(app: AppHandle) -> overlay::HudCover {
 
 #[tauri::command]
 pub fn set_overlay_visible(app: AppHandle, visible: bool) {
+    if !visible {
+        let _ = overlay::set_input_focus(&app, false);
+    }
     overlay::set_visible(&app, visible, "界面");
+}
+
+#[tauri::command]
+pub fn set_overlay_input_focus(app: AppHandle, enabled: bool) -> CommandResult {
+    overlay::set_input_focus(&app, enabled).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -773,10 +781,21 @@ pub struct OwnDeckCardView {
     pub transport_count: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OwnDeckSource {
+    MatchLog,
+    Manual,
+    PreviewFallback,
+    None,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OwnDeckBrief {
     pub deck_name: Option<String>,
+    pub deck_source: OwnDeckSource,
+    pub decks_dir_path: Option<String>,
     pub available_decks: Vec<String>,
     pub spec1: Option<u32>,
     pub spec2: Option<u32>,
@@ -788,44 +807,99 @@ pub struct OwnDeckBrief {
     pub total_cards: u32,
 }
 
-fn resolve_deck_name(snapshot: &Snapshot, requested: Option<String>) -> Option<String> {
-    requested
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            snapshot
-                .current
-                .as_ref()
-                .and_then(|m| m.deck.clone())
-                .filter(|s| !s.trim().is_empty())
-        })
-}
-
 fn load_full_deck(
     snapshot: &Snapshot,
     requested: Option<String>,
 ) -> (
     Option<String>,
+    OwnDeckSource,
+    Option<String>,
     Vec<String>,
     Option<crate::air::deck::FullDeck>,
 ) {
     let Some(dir) = crate::air::deck::decks_dir() else {
-        return (None, Vec::new(), None);
+        return (None, OwnDeckSource::None, None, Vec::new(), None);
     };
+    let dir_str = Some(dir.display().to_string());
     let available = crate::air::deck::list_decks(&dir);
-    let chosen = resolve_deck_name(snapshot, requested).or_else(|| available.first().cloned());
-    let deck = chosen
-        .as_deref()
-        .and_then(|name| crate::air::deck::read_full_deck(&dir, name));
-    (chosen, available, deck)
+
+    let manual = requested
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    if let Some(name) = manual
+        && let Some(deck) = crate::air::deck::read_full_deck(&dir, &name)
+    {
+        return (
+            Some(name),
+            OwnDeckSource::Manual,
+            dir_str,
+            available,
+            Some(deck),
+        );
+    }
+
+    let from_log = snapshot
+        .current
+        .as_ref()
+        .and_then(|m| m.deck.clone())
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    if let Some(name) = from_log
+        && let Some(deck) = crate::air::deck::read_full_deck(&dir, &name)
+    {
+        return (
+            Some(name),
+            OwnDeckSource::MatchLog,
+            dir_str,
+            available,
+            Some(deck),
+        );
+    }
+
+    if let Some(first) = available.first().cloned()
+        && let Some(deck) = crate::air::deck::read_full_deck(&dir, &first)
+    {
+        return (
+            Some(first),
+            OwnDeckSource::PreviewFallback,
+            dir_str,
+            available,
+            Some(deck),
+        );
+    }
+
+    (None, OwnDeckSource::None, dir_str, available, None)
+}
+
+fn has_sead_munitions(loadout: &crate::air::model::Loadout) -> bool {
+    loadout.options.iter().any(|opt| {
+        let lower = opt.to_ascii_lowercase();
+        lower.contains("harm")
+            || lower.contains("aargm")
+            || lower.contains("kh-31")
+            || lower.contains("kh31")
+            || lower.contains("kh-58")
+            || lower.contains("kh58")
+            || lower.contains("sead")
+            || lower.contains("anti-rad")
+    })
 }
 
 #[tauri::command]
-pub fn search_unit_specs(query: String, limit: Option<usize>) -> Vec<UnitSpec> {
-    unit_catalog::search_units(&query, limit.unwrap_or(24).clamp(1, 60))
+pub fn search_unit_specs(
+    query: String,
+    filter: Option<String>,
+    limit: Option<usize>,
+) -> Vec<UnitSpec> {
+    unit_catalog::search_units_filtered(&query, filter.as_deref(), limit.unwrap_or(24).clamp(1, 60))
         .into_iter()
         .cloned()
         .collect()
+}
+
+#[tauri::command]
+pub fn list_specializations() -> Vec<SpecOption> {
+    threat_brief::available_specs()
 }
 
 #[tauri::command]
@@ -842,13 +916,16 @@ pub fn compute_mutual_spotting(query: SpottingQuery) -> Option<SpottingResult> {
 pub fn get_own_deck_brief(state: State<'_, AppState>, deck_name: Option<String>) -> OwnDeckBrief {
     let snapshot = state.engine.snapshot();
     let live_game_version = snapshot.game_version.clone();
-    let (chosen, available_decks, full_deck) = load_full_deck(&snapshot, deck_name);
+    let (chosen, deck_source, decks_dir_path, available_decks, full_deck) =
+        load_full_deck(&snapshot, deck_name);
     let air_catalog_version = crate::air::model::game_version().to_owned();
     let ground_cooldown_catalog_version = bax_core::loadout::VERSION.to_owned();
 
     let Some(deck) = full_deck else {
         return OwnDeckBrief {
             deck_name: chosen,
+            deck_source,
+            decks_dir_path,
             available_decks,
             spec1: None,
             spec2: None,
@@ -881,10 +958,15 @@ pub fn get_own_deck_brief(state: State<'_, AppState>, deck_name: Option<String>)
                 live_game_version.as_deref(),
             )
         });
+        // 1.3.0 优先采用 1.3.0 战机目录或 1.3.0 单位目录造价；仅在严格匹配 1.2.2.1 版本时才采纳旧目录造价
+        let exact_1221_cost = ground_cooldown
+            .as_ref()
+            .filter(|g| g.source == DeckCooldownSource::Exact1221)
+            .and_then(|g| g.catalog_points);
         let cost = air_loadout
             .as_ref()
             .map(|l| l.cost)
-            .or_else(|| ground_cooldown.as_ref().and_then(|g| g.catalog_points))
+            .or(exact_1221_cost)
             .unwrap_or_else(|| spec.map_or(0, |s| s.cost.round() as i64));
         let is_radar = spec.is_some_and(|s| s.is_air_defense_radar);
         if is_radar {
@@ -924,6 +1006,8 @@ pub fn get_own_deck_brief(state: State<'_, AppState>, deck_name: Option<String>)
     let total_cards = cards.len() as u32;
     OwnDeckBrief {
         deck_name: chosen.or_else(|| (!deck.name.is_empty()).then_some(deck.name)),
+        deck_source,
+        decks_dir_path,
         available_decks,
         spec1: deck.spec1,
         spec2: deck.spec2,
@@ -943,19 +1027,27 @@ pub fn get_threat_brief(
     deck_name: Option<String>,
 ) -> ThreatBrief {
     let snapshot = state.engine.snapshot();
-    let (_, _, full_deck) = load_full_deck(&snapshot, deck_name);
-    let mut own_unit_ids = Vec::new();
+    let (_, _, _, _, full_deck) = load_full_deck(&snapshot, deck_name);
+    let mut own_cards: Vec<(u32, u32)> = Vec::new();
+    let mut explicit_sead_cards = 0u32;
     if let Some(deck) = full_deck {
         for card in deck.cards {
             if let Ok(uid) = u32::try_from(card.unit_id) {
-                own_unit_ids.push(uid);
+                own_cards.push((uid, card.count));
+                if card.category == crate::air::deck::DeckCategory::Aircrafts
+                    && crate::air::model::loadout(card.unit_id, &card.option_ids)
+                        .as_ref()
+                        .is_some_and(has_sead_munitions)
+                {
+                    explicit_sead_cards = explicit_sead_cards.saturating_add(card.count);
+                }
             }
             if let Some(tid) = card.transport_id.and_then(|id| u32::try_from(id).ok()) {
-                own_unit_ids.push(tid);
+                own_cards.push((tid, card.transport_count.max(1)));
             }
         }
     }
-    threat_brief::build_threat_brief(&enemy_spec_ids, &own_unit_ids)
+    threat_brief::build_threat_brief_detailed(&enemy_spec_ids, &own_cards, explicit_sead_cards)
 }
 
 #[tauri::command]

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // 赛前敌方专精威胁与反制缺口简报 + 己方全 7 类卡组与版本门控冷却速查抽屉。
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 
 import type { MatchView } from "./bindings/MatchView";
+import type { SpecOption } from "./bindings/SpecOption";
 import type { ThreatBrief } from "./bindings/ThreatBrief";
 import {
   commands,
@@ -20,11 +21,29 @@ const props = defineProps<{
 
 const activeTab = ref<"threat" | "deck">("threat");
 const selectedDeck = ref<string | null>(null);
+const manualSpecIds = ref<number[]>([]);
+const allSpecs = ref<SpecOption[]>([]);
 const categoryFilter = ref<DeckCategory | "all" | "radar">("all");
 const deckBrief = ref<OwnDeckBrief | null>(null);
 const threatBrief = ref<ThreatBrief | null>(null);
 const loading = ref(false);
 const failure = ref<string | null>(null);
+
+onMounted(async () => {
+  try {
+    allSpecs.value = await commands.listSpecializations();
+  } catch {
+    // 非致命
+  }
+});
+
+function toggleManualSpec(id: number) {
+  if (manualSpecIds.value.includes(id)) {
+    manualSpecIds.value = manualSpecIds.value.filter(s => s !== id);
+  } else if (manualSpecIds.value.length < 4) {
+    manualSpecIds.value = [...manualSpecIds.value, id];
+  }
+}
 
 const categoryLabels: Record<DeckCategory, string> = {
   recon: "侦察",
@@ -61,6 +80,11 @@ const enemySpecIds = computed<number[]>(() => {
   return ids;
 });
 
+const effectiveEnemySpecIds = computed<number[]>(() =>
+  enemySpecIds.value.length ? enemySpecIds.value : manualSpecIds.value,
+);
+const usingManualSpecs = computed(() => enemySpecIds.value.length === 0 && manualSpecIds.value.length > 0);
+
 let loadSeq = 0;
 async function refresh() {
   const seq = ++loadSeq;
@@ -70,7 +94,7 @@ async function refresh() {
     const deckArg = selectedDeck.value;
     const [deck, threat] = await Promise.all([
       commands.getOwnDeckBrief(deckArg),
-      commands.getThreatBrief(enemySpecIds.value, deckArg),
+      commands.getThreatBrief(effectiveEnemySpecIds.value, deckArg),
     ]);
     if (seq !== loadSeq) return;
     deckBrief.value = deck;
@@ -86,7 +110,7 @@ async function refresh() {
 }
 
 watch(
-  [() => props.match?.matchId, () => props.match?.deck, () => enemySpecIds.value.join(","), selectedDeck],
+  [() => props.match?.matchId, () => props.match?.deck, () => effectiveEnemySpecIds.value.join(","), selectedDeck],
   () => {
     void refresh();
   },
@@ -163,6 +187,10 @@ function groundCooldownText(card: OwnDeckCardView): { text: string; stale: boole
       </select>
     </div>
 
+    <div v-if="deckBrief?.deckSource === 'previewFallback'" class="preview-warn">
+      当前未从游戏日志检测到本局所选卡组，正使用本地预览卡组「{{ deckBrief.deckName }}」（可在右上角切换）。
+    </div>
+
     <p v-if="failure" class="error">{{ failure }}</p>
     <p v-else-if="loading && !threatBrief" class="hint">正在解析专精与本地卡组…</p>
 
@@ -172,8 +200,27 @@ function groundCooldownText(card: OwnDeckCardView): { text: string; stale: boole
         <span>{{ threatBrief.ownRadarUnits.join(" · ") }}</span>
       </div>
 
+      <div v-if="!enemySpecIds.length && allSpecs.length" class="drill-box">
+        <div class="drill-head">
+          <span>{{ usingManualSpecs ? '手动演练敌方专精组合（最多选 4 项）：' : '暂无对手历史专精，可手动点选假想敌方专精立即推演反制缺口：' }}</span>
+          <button v-if="manualSpecIds.length" type="button" class="mini-clear" @click="manualSpecIds = []">清空</button>
+        </div>
+        <div class="drill-chips">
+          <button
+            v-for="sp in allSpecs"
+            :key="sp.id"
+            type="button"
+            class="f-chip"
+            :class="{ active: manualSpecIds.includes(sp.id) }"
+            @click="toggleManualSpec(sp.id)"
+          >{{ sp.name }}</button>
+        </div>
+      </div>
+
+      <p v-for="w in threatBrief.warnings" :key="w" class="preview-warn">{{ w }}</p>
+
       <div v-if="!threatBrief.enemySpecs.length" class="hint">
-        暂无对手专精记录（等待对局名单与战报历史加载后自动推导威胁画像）。
+        点选上方假想敌方专精，或等待对局名单与战报历史加载后自动推导威胁画像。
       </div>
       <template v-else>
         <div class="spec-chips">
@@ -200,7 +247,7 @@ function groundCooldownText(card: OwnDeckCardView): { text: string; stale: boole
 
     <template v-else-if="activeTab === 'deck' && deckBrief">
       <div class="version-note">
-        固定翼冷却：1.3.0 精确目录（v{{ deckBrief.airCatalogVersion }}）；地面/直升机冷却按 v{{ deckBrief.groundCooldownCatalogVersion }} 严格版本门控（当前游戏：{{ deckBrief.liveGameVersion ?? '未检测' }}）。
+        固定翼冷却：1.3.0 精确目录（v{{ deckBrief.airCatalogVersion }}）；地面/直升机冷却按 v{{ deckBrief.groundCooldownCatalogVersion }} 严格版本门控（当前游戏：{{ deckBrief.liveGameVersion ?? '未检测' }}），1.3.x 标「旧版参考/冷却待核」属版本安全保护而非异常。
       </div>
 
       <div class="cat-filters">
@@ -216,7 +263,9 @@ function groundCooldownText(card: OwnDeckCardView): { text: string; stale: boole
         >{{ label }}</button>
       </div>
 
-      <p v-if="!deckBrief.cards.length" class="hint">未读取到本地 .dek 卡组文件（需先在游戏中保存或选择卡组）。</p>
+      <p v-if="!deckBrief.cards.length" class="hint">
+        未读取到本地 .dek 卡组文件（需先在游戏中保存卡组）。查找目录：<code>{{ deckBrief.decksDirPath ?? '%USERPROFILE%\\AppData\\LocalLow\\SteelBalalaikaStudio\\BrokenArrow\\Decks' }}</code>
+      </p>
       <ul v-else class="card-list">
         <li v-for="(c, idx) in filteredCards" :key="`${c.category}-${c.unitId}-${idx}`" class="deck-row">
           <div class="c-main">
@@ -389,4 +438,32 @@ function groundCooldownText(card: OwnDeckCardView): { text: string; stale: boole
 .cd.stale { color: var(--bax-warn); }
 .hint { margin: 0; color: var(--bax-muted); }
 .error { margin: 0; color: var(--bax-bad); }
+.preview-warn {
+  margin: 0;
+  padding: 4px 7px;
+  border-radius: var(--bax-radius-xs);
+  border-left: 2px solid var(--bax-warn);
+  background: color-mix(in srgb, var(--bax-warn) 12%, transparent);
+  color: var(--bax-soft);
+  font-size: 11px;
+}
+.drill-box {
+  padding: 6px 8px;
+  border: 1px dashed var(--bax-border);
+  border-radius: var(--bax-radius-xs);
+  background: var(--bax-surface-2);
+  display: grid;
+  gap: 5px;
+}
+.drill-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11px; color: var(--bax-soft); }
+.drill-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.mini-clear {
+  padding: 1px 6px;
+  border: 1px solid var(--bax-border);
+  border-radius: var(--bax-radius-xs);
+  background: var(--bax-surface);
+  color: var(--bax-soft);
+  font-size: 10px;
+  cursor: pointer;
+}
 </style>

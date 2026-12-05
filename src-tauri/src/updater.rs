@@ -62,34 +62,48 @@ impl Default for UpdateStatus {
 
 pub struct Updates {
     cache: Cache,
+    configured: bool,
     automatic: watch::Sender<bool>,
     // One owner for a complete check / download / manual install.
     offered: AsyncMutex<Option<Update>>,
     launched: Mutex<bool>,
 }
 
+fn updater_configured(app: &AppHandle) -> (String, bool) {
+    let cfg = app.config().plugins.0.get("updater");
+    let pubkey = cfg
+        .and_then(|c| c["pubkey"].as_str())
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_owned();
+    let has_endpoints = cfg
+        .and_then(|c| c["endpoints"].as_array())
+        .is_some_and(|list| {
+            list.iter()
+                .any(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+        });
+    let ok = !pubkey.is_empty() && has_endpoints;
+    (pubkey, ok)
+}
+
 impl Updates {
     pub fn new(app: &AppHandle, dir: &Path) -> Self {
+        let (key, configured) = updater_configured(app);
         let cache = Cache {
             dir: dir.join("updates"),
             product: app.package_info().name.clone(),
             current: app.package_info().version.clone(),
-            key: app
-                .config()
-                .plugins
-                .0
-                .get("updater")
-                .and_then(|config| config["pubkey"].as_str())
-                .unwrap_or_default()
-                .into(),
+            key,
         };
         let enabled = INSTALLER
+            && configured
             && cache.automatic().unwrap_or_else(|e| {
                 tracing::warn!(%e, "读取自动更新选项失败");
                 false
             });
         Self {
             cache,
+            configured,
             automatic: watch::channel(enabled).0,
             offered: AsyncMutex::new(None),
             launched: Mutex::new(false),
@@ -97,6 +111,16 @@ impl Updates {
     }
 
     pub fn status(&self) -> UpdateStatus {
+        if !self.configured {
+            return UpdateStatus {
+                can_install: false,
+                automatic: false,
+                current_version: self.cache.current.to_string(),
+                state: "disabled".into(),
+                message: "当前构建未配置自动更新源，请从 GitHub Releases 手动更新".into(),
+                ..Default::default()
+            };
+        }
         UpdateStatus {
             automatic: *self.automatic.borrow(),
             current_version: self.cache.current.to_string(),
@@ -216,14 +240,14 @@ impl Updates {
         }
         let mut cmd = std::process::Command::new(path);
         cmd.args(["/S", "/UPDATE"])
-            .arg(format!("/BAXWAITPID={}", std::process::id()));
+            .arg(format!("/BAAAWAITPID={}", std::process::id()));
         if restart {
             let flags: Vec<_> = std::env::args()
                 .skip(1)
                 .filter(|s| matches!(s.as_str(), "--hidden" | "--game-started" | "--verbose"))
                 .collect();
-            cmd.arg("/BAXRELAUNCH")
-                .env("BAX_UPDATE_RELAUNCH_FLAGS", flags.join(" "));
+            cmd.arg("/BAAARELAUNCH")
+                .env("BAAA_UPDATE_RELAUNCH_FLAGS", flags.join(" "));
         }
         cmd.spawn().context("无法启动更新安装程序")?;
         *launched = true;
@@ -287,6 +311,10 @@ fn report_error(app: &AppHandle, updates: &Updates, err: anyhow::Error) -> Strin
 pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let updates = app.state::<Updates>();
+        if !updates.configured {
+            tracing::info!("未配置更新源与公钥，跳过启动期自动检查");
+            return;
+        }
         if !INSTALLER {
             let mut offered = updates.offered.lock().await;
             if let Err(e) = updates.check(&app, &mut offered).await {
@@ -354,10 +382,10 @@ fn main_only(window: &Window) -> Result<(), String> {
 #[tauri::command]
 pub fn set_automatic_updates(app: AppHandle, window: Window, enabled: bool) -> Result<(), String> {
     main_only(&window)?;
-    if !INSTALLER {
+    let updates = app.state::<Updates>();
+    if !INSTALLER || !updates.configured {
         return Err("此构建不支持自动安装".into());
     }
-    let updates = app.state::<Updates>();
     updates
         .cache
         .set_automatic(enabled)
@@ -375,6 +403,14 @@ pub fn set_automatic_updates(app: AppHandle, window: Window, enabled: bool) -> R
 pub async fn check_update(app: AppHandle, window: Window) -> Result<(), String> {
     main_only(&window)?;
     let updates = app.state::<Updates>();
+    if !updates.configured {
+        status(
+            &app,
+            "disabled",
+            "当前构建未配置自动更新源，请点击“打开发布页”手动获取新版",
+        );
+        return Ok(());
+    }
     let mut offered = updates.offered.try_lock().map_err(|_| "更新操作正在进行")?;
     updates
         .check(&app, &mut offered)

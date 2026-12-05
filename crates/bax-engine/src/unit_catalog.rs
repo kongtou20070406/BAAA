@@ -86,6 +86,90 @@ struct RawTablesFile {
     units: Vec<(u32, i32, i32, i32, i32, String)>,
 }
 
+const CN_ALIASES: &[(&str, &str)] = &[
+    ("铠甲", "pantsir"),
+    ("道尔", "tor"),
+    ("山毛榉", "buk"),
+    ("爱国者", "patriot"),
+    ("复仇者", "avenger"),
+    ("毒刺", "stinger"),
+    ("针式", "igla"),
+    ("凯旋", "s400"),
+    ("安泰", "s300"),
+    ("勇士", "vityaz"),
+    ("阿帕奇", "apache"),
+    ("长弓", "longbow"),
+    ("短吻鳄", "ka52"),
+    ("卡52", "ka52"),
+    ("蝰蛇", "viper"),
+    ("黑鹰", "blackhawk"),
+    ("支奴干", "chinook"),
+    ("鱼鹰", "osprey"),
+    ("小鸟", "littlebird"),
+    ("基奥瓦", "kiowa"),
+    ("米28", "mi28"),
+    ("米24", "mi24"),
+    ("米8", "mi8"),
+    ("猛禽", "raptor"),
+    ("闪电", "f35"),
+    ("夜鹰", "nighthawk"),
+    ("幽灵", "spirit"),
+    ("枪骑兵", "lancer"),
+    ("疣猪", "thunderbolt"),
+    ("海鹞", "harrier"),
+    ("苏57", "su57"),
+    ("苏35", "su35"),
+    ("苏34", "su34"),
+    ("米格31", "mig31"),
+    ("图160", "tu160"),
+    ("图22", "tu22"),
+    ("死神", "reaper"),
+    ("全球鹰", "globalhawk"),
+    ("海马斯", "himars"),
+    ("龙卷风", "smerch"),
+    ("冰雹", "grad"),
+    ("伊斯坎德尔", "iskander"),
+    ("圆点", "tochka"),
+    ("帕拉丁", "paladin"),
+    ("姆斯塔", "msta"),
+    ("郁金香", "tulpan"),
+    ("阿玛塔", "armata"),
+    ("艾布拉姆斯", "m1a"),
+    ("布雷德利", "bradley"),
+    ("斯特赖克", "stryker"),
+    ("斯崔克", "stryker"),
+    ("悍马", "humvee"),
+    ("伯克", "arleighburke"),
+    ("狙击", "sniper"),
+    ("三角洲", "delta"),
+    ("游骑兵", "ranger"),
+    ("海军陆战队", "marine"),
+    ("特战", "spetsnaz"),
+    ("特种", "spetsnaz"),
+];
+
+fn normalize_ascii_alnum(input: &str) -> String {
+    input
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn matches_filter(spec: &UnitSpec, filter: &str) -> bool {
+    match filter {
+        "radar" => spec.is_air_defense_radar,
+        "recon" => spec.category == 0 || matches!(spec.role, 32 | 33 | 70 | 100),
+        "tank" => spec.role == 11,
+        "heli" => spec.unit_type == 8,
+        "stealth" => {
+            spec.unit_type == 16 && (matches!(spec.role, 161 | 162) || spec.stealth >= 1.25)
+        }
+        "arty" => matches!(spec.role, 130..=133),
+        _ => true,
+    }
+}
+
 impl UnitCatalog {
     fn load() -> Result<Self, serde_json::Error> {
         let raw_specs: RawSpecsFile = serde_json::from_str(SPECS_JSON)?;
@@ -170,14 +254,50 @@ impl UnitCatalog {
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Vec<&UnitSpec> {
-        let q = query.trim().to_ascii_lowercase();
-        if q.is_empty() || limit == 0 {
+        self.search_filtered(query, None, limit)
+    }
+
+    /// 支持按 ID、原名子串、去符号规范化子串（如 S300/F35/T14/Ka52）、高频中文简称及兵种分类筛选查询。
+    pub fn search_filtered(
+        &self,
+        query: &str,
+        filter: Option<&str>,
+        limit: usize,
+    ) -> Vec<&UnitSpec> {
+        if limit == 0 {
             return Vec::new();
         }
-        let exact_id = q.parse::<u32>().ok();
+        let active_filter = filter
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "all");
+        let raw_q = query.trim();
+        if raw_q.is_empty() {
+            let Some(f) = active_filter else {
+                return Vec::new();
+            };
+            let mut list: Vec<&UnitSpec> = self
+                .units
+                .values()
+                .filter(|u| matches_filter(u, f))
+                .collect();
+            list.sort_by(|a, b| b.cost.total_cmp(&a.cost).then_with(|| a.name.cmp(&b.name)));
+            list.truncate(limit);
+            return list;
+        }
+
+        let q_lower = raw_q.to_ascii_lowercase();
+        let q_norm = normalize_ascii_alnum(raw_q);
+        let alias_norms: Vec<&str> = CN_ALIASES
+            .iter()
+            .filter(|(cn, _)| raw_q.contains(*cn))
+            .map(|(_, en)| *en)
+            .collect();
+
+        let exact_id = q_lower.parse::<u32>().ok();
         let mut out = Vec::new();
         if let Some(id) = exact_id
             && let Some(spec) = self.units.get(&id)
+            && active_filter.is_none_or(|f| matches_filter(spec, f))
         {
             out.push(spec);
             if out.len() >= limit {
@@ -188,7 +308,19 @@ impl UnitCatalog {
             if Some(spec.id) == exact_id {
                 continue;
             }
-            if spec.name.to_ascii_lowercase().contains(&q) {
+            if let Some(f) = active_filter
+                && !matches_filter(spec, f)
+            {
+                continue;
+            }
+            let name_lower = spec.name.to_ascii_lowercase();
+            let hit = name_lower.contains(&q_lower)
+                || (!q_norm.is_empty() && normalize_ascii_alnum(&spec.name).contains(&q_norm))
+                || (!alias_norms.is_empty() && {
+                    let norm_name = normalize_ascii_alnum(&spec.name);
+                    alias_norms.iter().any(|a| norm_name.contains(a))
+                });
+            if hit {
                 out.push(spec);
                 if out.len() >= limit {
                     break;
@@ -214,6 +346,14 @@ pub fn unit_spec(id: u32) -> Option<&'static UnitSpec> {
 
 pub fn search_units(query: &str, limit: usize) -> Vec<&'static UnitSpec> {
     catalog().search(query, limit)
+}
+
+pub fn search_units_filtered(
+    query: &str,
+    filter: Option<&str>,
+    limit: usize,
+) -> Vec<&'static UnitSpec> {
+    catalog().search_filtered(query, filter, limit)
 }
 
 pub fn radar_units() -> Vec<&'static UnitSpec> {
@@ -322,29 +462,53 @@ fn effective_stealth(
     stealth.max(MIN_EFFECTIVE_STEALTH)
 }
 
+/// 严格对齐 `src/replay/visibility.ts:350-358` 与实机 `FogOfWarUnit_main.cs`：
+/// - 地面目标恒用 `optics_ground`；
+/// - 直升机目标恒用 `low_alt`；
+/// - 固定翼目标若自身处于高空，或观察者自身为高空战机，则统一走 `high_alt`（雷达开启时取与雷达的较大值）。
 fn effective_optics(
     observer: &UnitSpec,
     observer_alt: AltitudeBand,
     observer_radar_on: bool,
+    target: &UnitSpec,
     target_alt: AltitudeBand,
 ) -> (f64, bool) {
+    let target_is_heli = target.unit_type == 8;
+    let observer_is_high_plane = observer.unit_type == 16 && observer_alt == AltitudeBand::HighAlt;
     match target_alt {
         AltitudeBand::Ground => (observer.optics_ground.max(0.0), false),
         AltitudeBand::LowAlt => {
-            let passive = observer.optics_low_alt.max(0.0);
-            if observer_radar_on && observer.radar_low_alt > passive {
-                (observer.radar_low_alt, true)
+            if !target_is_heli && observer_is_high_plane {
+                let passive = observer.optics_high_alt.max(0.0);
+                if observer_radar_on && observer.radar_high_alt > passive {
+                    (observer.radar_high_alt, true)
+                } else {
+                    (passive, false)
+                }
             } else {
-                (passive, false)
+                let passive = observer.optics_low_alt.max(0.0);
+                if observer_radar_on && observer.radar_low_alt > passive {
+                    (observer.radar_low_alt, true)
+                } else {
+                    (passive, false)
+                }
             }
         }
         AltitudeBand::HighAlt => {
-            let passive = observer.optics_high_alt.max(0.0);
-            let _ = observer_alt;
-            if observer_radar_on && observer.radar_high_alt > passive {
-                (observer.radar_high_alt, true)
+            if target_is_heli {
+                let passive = observer.optics_low_alt.max(0.0);
+                if observer_radar_on && observer.radar_low_alt > passive {
+                    (observer.radar_low_alt, true)
+                } else {
+                    (passive, false)
+                }
             } else {
-                (passive, false)
+                let passive = observer.optics_high_alt.max(0.0);
+                if observer_radar_on && observer.radar_high_alt > passive {
+                    (observer.radar_high_alt, true)
+                } else {
+                    (passive, false)
+                }
             }
         }
     }
@@ -390,9 +554,9 @@ pub fn compute_mutual_spotting(query: &SpottingQuery) -> Option<SpottingResult> 
     );
 
     let (obs_optics, obs_uses_radar) =
-        effective_optics(observer, obs_alt, query.observer_radar_on, tgt_alt);
+        effective_optics(observer, obs_alt, query.observer_radar_on, target, tgt_alt);
     let (tgt_optics, tgt_uses_radar) =
-        effective_optics(target, tgt_alt, query.target_radar_on, obs_alt);
+        effective_optics(target, tgt_alt, query.target_radar_on, observer, obs_alt);
 
     let obs_spots_tgt = detection_distance_m(obs_optics, tgt_stealth, min_dist_m);
     let tgt_spots_obs = detection_distance_m(tgt_optics, obs_stealth, min_dist_m);
@@ -455,8 +619,37 @@ mod tests {
 
         let by_name = search_units("btr-82", 10);
         assert!(by_name.iter().any(|u| u.id == 1));
+        // 去符号匹配 & 中文简称匹配 & 分类过滤
+        assert!(search_units("s300", 10).iter().any(|u| u.id == 156));
+        assert!(search_units("f35", 10).iter().any(|u| u.id == 294));
+        assert!(search_units("t14", 10).iter().any(|u| u.id == 13));
+        assert!(search_units("ka52", 10).iter().any(|u| u.id == 46));
+        assert!(search_units("铠甲", 10).iter().any(|u| u.id == 12));
+        assert!(search_units("爱国者", 10).iter().any(|u| u.id == 163));
+        assert_eq!(search_units_filtered("", Some("radar"), 50).len(), 25);
         assert!(search_units("   ", 5).is_empty());
         assert!(search_units("btr", 0).is_empty());
+    }
+
+    #[test]
+    fn high_alt_plane_uses_high_alt_optics_against_low_alt_fixed_wing() {
+        let f22 = unit_spec(297).expect("F-22");
+        let a10 = unit_spec(282).expect("A-10C");
+        assert!(f22.optics_high_alt > f22.optics_low_alt);
+        let res = compute_mutual_spotting(&SpottingQuery {
+            observer_id: f22.id,
+            target_id: a10.id,
+            observer_altitude: Some(AltitudeBand::HighAlt),
+            target_altitude: Some(AltitudeBand::LowAlt),
+            observer_radar_on: false,
+            target_radar_on: false,
+            observer_cover: CoverKind::Open,
+            target_cover: CoverKind::Open,
+            observer_firing: false,
+            target_firing: false,
+        })
+        .expect("F-22 vs low-alt A-10C");
+        assert_eq!(res.observer_effective_optics_m, f22.optics_high_alt);
     }
 
     #[test]

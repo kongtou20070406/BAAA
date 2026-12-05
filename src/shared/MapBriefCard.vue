@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 地图战术速查卡：读取内置 22 张地图的排位点位布局、高程起伏、点位间距离与显式标注「地图边缘估算下界」的各兵种到点 ETA。
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 
 import {
   fetchMapIndex,
@@ -20,9 +20,12 @@ const props = defineProps<{
 const mapsBase = `${import.meta.env.BASE_URL}replay-maps`;
 const index = ref<MapIndexItem[]>([]);
 const selectedSlug = ref<string>("");
+const matchedSlug = ref<string | null>(null);
+const manualOverride = ref(false);
 const brief = ref<MapBrief | null>(null);
 const loading = ref(false);
 const failure = ref<string | null>(null);
+const isLiveMatchMap = computed(() => matchedSlug.value != null && selectedSlug.value === matchedSlug.value);
 
 async function loadSelected(slug: string) {
   if (!slug) {
@@ -40,26 +43,40 @@ async function loadSelected(slug: string) {
   }
 }
 
-function syncFromProp() {
+function syncFromProp(force = false) {
   if (!index.value.length) return;
   const matched = matchMapIndexEntry(index.value, props.mapName);
-  if (matched) {
+  matchedSlug.value = matched?.slug ?? null;
+  if (matched && (force || !manualOverride.value)) {
     selectedSlug.value = matched.slug;
   } else if (!selectedSlug.value) {
     selectedSlug.value = index.value[0].slug;
   }
 }
 
+function onSelectMap() {
+  manualOverride.value = matchedSlug.value != null && selectedSlug.value !== matchedSlug.value;
+}
+
+function snapToLiveMap() {
+  if (!matchedSlug.value) return;
+  manualOverride.value = false;
+  selectedSlug.value = matchedSlug.value;
+}
+
 onMounted(async () => {
   try {
     index.value = await fetchMapIndex(mapsBase);
-    syncFromProp();
+    syncFromProp(true);
   } catch (error) {
     failure.value = errorText(error);
   }
 });
 
-watch(() => props.mapName, syncFromProp);
+watch(() => props.mapName, () => {
+  manualOverride.value = false;
+  syncFromProp(true);
+});
 watch(selectedSlug, (slug) => {
   void loadSelected(slug);
 });
@@ -68,9 +85,12 @@ watch(selectedSlug, (slug) => {
 <template>
   <section class="map-brief" :class="{ compact }">
     <div class="head-row">
-      <select v-model="selectedSlug" class="map-select" aria-label="选择地图">
+      <select v-model="selectedSlug" class="map-select" aria-label="选择地图" @change="onSelectMap">
         <option v-for="m in index" :key="m.slug" :value="m.slug">{{ m.scene }}</option>
       </select>
+      <span v-if="isLiveMatchMap" class="mode-pill live">已锁定当前对局</span>
+      <span v-else class="mode-pill browse">手动浏览</span>
+      <button v-if="matchedSlug && !isLiveMatchMap" type="button" class="snap-btn" @click="snapToLiveMap">回当前图</button>
       <template v-if="brief">
         <span class="meta num">{{ brief.sizeKm[0] }}×{{ brief.sizeKm[1] }} km</span>
         <span class="meta">{{ brief.layoutName }}</span>
@@ -91,7 +111,26 @@ watch(selectedSlug, (slug) => {
         <span v-if="brief.elevationSummary.lowestObjective">低点：<b>{{ brief.elevationSummary.lowestObjective }}</b></span>
       </div>
 
-      <div class="table-wrap">
+      <div v-if="compact" class="compact-list">
+        <div v-for="o in brief.objectives" :key="o.uid" class="obj-card">
+          <div class="obj-card-top">
+            <strong>{{ o.name }}</strong>
+            <span class="num">
+              <template v-if="o.elevationM != null">{{ o.elevationM }}m</template>
+              <span class="tag" :class="{ high: o.terrainTag === '高地制高点' || o.terrainTag === '高坡', low: o.terrainTag === '低洼谷地' }">
+                {{ o.terrainTag }}
+              </span>
+            </span>
+          </div>
+          <div class="obj-card-sub num">
+            <span>轮/履 {{ formatEta(o.edgeLowerBound.wheeledSec) }}/{{ formatEta(o.edgeLowerBound.trackedSec) }}</span>
+            <span>直/机 {{ formatEta(o.edgeLowerBound.heliSec) }}/{{ formatEta(o.edgeLowerBound.jetSec) }}</span>
+            <span v-if="o.nearestNeighbor">邻 {{ o.nearestNeighbor.name }} {{ (o.nearestNeighbor.distM / 1000).toFixed(1) }}km</span>
+          </div>
+        </div>
+      </div>
+
+      <div v-else class="table-wrap">
         <table class="obj-table">
           <thead>
             <tr>
@@ -149,6 +188,34 @@ watch(selectedSlug, (slug) => {
   font-size: inherit;
 }
 .meta { color: var(--bax-soft); font-size: 11px; }
+.mode-pill {
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 600;
+}
+.mode-pill.live { background: color-mix(in srgb, var(--bax-good) 20%, transparent); color: var(--bax-good); }
+.mode-pill.browse { background: var(--bax-surface-2); color: var(--bax-muted); }
+.snap-btn {
+  padding: 1px 6px;
+  border: 1px solid var(--bax-border);
+  border-radius: var(--bax-radius-xs);
+  background: var(--bax-surface-2);
+  color: var(--bax-fg);
+  font-size: 10px;
+  cursor: pointer;
+}
+.compact-list { display: grid; gap: 4px; max-height: 185px; overflow-y: auto; }
+.obj-card {
+  padding: 4px 6px;
+  border: 1px solid var(--bax-border);
+  border-radius: var(--bax-radius-xs);
+  background: var(--bax-surface-2);
+  display: grid;
+  gap: 2px;
+}
+.obj-card-top { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+.obj-card-sub { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 10px; color: var(--bax-soft); }
 .disclaimer {
   padding: 4px 7px;
   border-radius: var(--bax-radius-xs);

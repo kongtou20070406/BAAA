@@ -90,16 +90,22 @@ export const TRAVEL_SPEEDS_MPS = {
 export const EDGE_ETA_DISCLAIMER = "地图边缘估算下界（按地图边界直线距离估算，未计入出生区偏移与绕路）";
 
 function normalizeMapKey(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  // 剥离日志场景常见后缀（如 _network / _skirmish / _ranked）与标点空格
+  return name
+    .toLowerCase()
+    .replace(/(?:[_\-\s]+(network|skirmish|ranked|matchmaking|coop|pve|mp))+$/g, "")
+    .replace(/[^a-z0-9]+/g, "");
 }
 
 export function matchMapIndexEntry(index: readonly MapIndexItem[], sceneOrSlug: string | null | undefined): MapIndexItem | null {
   if (!sceneOrSlug) return null;
   const target = normalizeMapKey(sceneOrSlug);
   if (!target) return null;
-  return index.find(m => normalizeMapKey(m.scene) === target || normalizeMapKey(m.slug) === target)
-    ?? index.find(m => normalizeMapKey(m.scene).includes(target) || target.includes(normalizeMapKey(m.scene)))
-    ?? null;
+  const exact = index.find(m => normalizeMapKey(m.scene) === target || normalizeMapKey(m.slug) === target);
+  if (exact) return exact;
+  // 仅当关键词 >= 4 字符时才做包含回退，避免 "air" 等短词误撞多张图
+  if (target.length < 4) return null;
+  return index.find(m => normalizeMapKey(m.scene).includes(target) || target.includes(normalizeMapKey(m.scene))) ?? null;
 }
 
 function objectiveCentroid(outline: [number, number][]): { cx: number; cz: number; radiusM: number } {
@@ -304,10 +310,15 @@ let cachedIndex: Promise<MapIndexItem[]> | null = null;
 const cachedBriefs = new Map<string, Promise<MapBrief>>();
 
 export function fetchMapIndex(base = "/replay-maps"): Promise<MapIndexItem[]> {
-  cachedIndex ??= fetch(`${base.replace(/\/$/, "")}/index.json`).then((r) => {
-    if (!r.ok) throw new Error(`地图索引读取失败 (${r.status})`);
-    return r.json() as Promise<MapIndexItem[]>;
-  });
+  if (!cachedIndex) {
+    cachedIndex = fetch(`${base.replace(/\/$/, "")}/index.json`).then((r) => {
+      if (!r.ok) throw new Error(`地图索引读取失败 (${r.status})`);
+      return r.json() as Promise<MapIndexItem[]>;
+    }).catch((err) => {
+      cachedIndex = null;
+      throw err;
+    });
+  }
   return cachedIndex;
 }
 
@@ -333,7 +344,10 @@ export function loadMapBrief(slug: string, base = "/replay-maps"): Promise<MapBr
         }
       }
       return buildMapBrief(info, rawHeights);
-    })();
+    })().catch((err) => {
+      cachedBriefs.delete(key);
+      throw err;
+    });
     cachedBriefs.set(key, pending);
   }
   return pending;

@@ -34,8 +34,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongW, GetWindowRect,
     GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
     LWA_ALPHA, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongW,
-    SetWindowPos, ShowWindow, WS_EX_LAYERED, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetLayeredWindowAttributes,
+    SetWindowLongW, SetWindowPos, ShowWindow, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT,
 };
 
 /// 成功创建者持有句柄直到退出，系统在进程结束时释放它。
@@ -90,7 +91,7 @@ pub fn running_apps() -> io::Result<RunningApps> {
             let game = ["BrokenArrow.exe", "Broken_Arrow.exe", "Broken Arrow.exe"]
                 .iter()
                 .any(|candidate| name.eq_ignore_ascii_case(candidate));
-            let bax = name.eq_ignore_ascii_case("bax-app.exe");
+            let bax = name.eq_ignore_ascii_case("baaa-app.exe");
             let mut owner = 0;
             if (game || bax)
                 && ProcessIdToSessionId(entry.th32ProcessID, &mut owner) != 0
@@ -235,6 +236,73 @@ pub fn set_passthrough(hwnd: *mut c_void, enabled: bool) {
         };
         if new != old {
             SetWindowLongW(hwnd, GWL_EXSTYLE, new as i32);
+        }
+    }
+}
+
+/// 临时切换悬浮窗的可聚焦输入模式（例如局内按 Ctrl+Alt+U 打开兵种速查抽屉打字）。
+///
+/// - `enabled = true`：记录当前前台窗口句柄，移除 `WS_EX_NOACTIVATE`（及穿透位）并激活悬浮窗，使 `<input>` 可接收键盘输入；
+/// - `enabled = false`：恢复 `WS_EX_NOACTIVATE`，若提供了原先的前台窗口句柄且仍可见未最小化，则将焦点无感还给游戏窗口。
+///
+/// 纯标准 Win32 窗口样式切换，零 `SendInput`、零键盘钩子。
+pub fn set_input_focus(
+    hwnd: *mut c_void,
+    enabled: bool,
+    restore_hwnd: Option<usize>,
+) -> Option<usize> {
+    let hwnd = hwnd as HWND;
+    if hwnd.is_null() {
+        return None;
+    }
+    // SAFETY: 句柄来自存活的 Tauri 窗口；只读写窗口扩展样式与前台归属，不访问其他进程内存。
+    unsafe {
+        if IsWindow(hwnd) == 0 {
+            return None;
+        }
+        let old = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if enabled {
+            let fg = GetForegroundWindow() as usize;
+            let prev = (fg != 0 && fg != hwnd as usize).then_some(fg);
+            let new = old & !(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT);
+            if new != old {
+                SetWindowLongW(hwnd, GWL_EXSTYLE, new as i32);
+            }
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+            );
+            SetForegroundWindow(hwnd);
+            prev
+        } else {
+            let new = old | WS_EX_NOACTIVATE;
+            if new != old {
+                SetWindowLongW(hwnd, GWL_EXSTYLE, new as i32);
+            }
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+            );
+            if let Some(prev) = restore_hwnd
+                && prev != 0
+                && prev != hwnd as usize
+            {
+                let target = prev as HWND;
+                if IsWindow(target) != 0 && IsWindowVisible(target) != 0 && IsIconic(target) == 0 {
+                    SetForegroundWindow(target);
+                }
+            }
+            None
         }
     }
 }
@@ -622,6 +690,14 @@ mod tests {
                 );
                 assert_eq!(GetForegroundWindow(), foreground);
                 assert_eq!(GetActiveWindow(), active);
+
+                // 可逆输入焦点切换：开启后清除 WS_EX_NOACTIVATE，关闭后完整恢复。
+                let _prev = set_input_focus(overlay.0, true, None);
+                let focused_style = GetWindowLongW(overlay.0, GWL_EXSTYLE) as u32;
+                assert_eq!(focused_style & WS_EX_NOACTIVATE, 0);
+                set_input_focus(overlay.0, false, None);
+                let restored_style = GetWindowLongW(overlay.0, GWL_EXSTYLE) as u32;
+                assert_ne!(restored_style & WS_EX_NOACTIVATE, 0);
                 let mut after: RECT = std::mem::zeroed();
                 assert_ne!(GetWindowRect(overlay.0, &mut after), 0);
                 assert_eq!(

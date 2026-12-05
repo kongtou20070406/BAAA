@@ -32,8 +32,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "$Mode 构建失败" }
     $buildProfile = if ($Mode -eq 'Dev') { 'debug' } else { 'release' }
     $output = Join-Path $env:CARGO_TARGET_DIR $buildProfile
-    $exe = Join-Path $output 'bax-app.exe'
-    $watcher = Join-Path $output 'bax-game-watch.exe'
+    $exe = Join-Path $output 'baaa-app.exe'
+    $watcher = Join-Path $output 'baaa-game-watch.exe'
     if (-not (Test-Path -LiteralPath $watcher -PathType Leaf)) { throw "未找到游戏监听程序：$watcher" }
     if (-not (Test-Path -LiteralPath $exe)) { throw "未找到程序：$exe" }
     if ($Mode -eq 'Dev') {
@@ -58,12 +58,12 @@ try {
             Copy-Item -LiteralPath $exe, $watcher -Destination $package
             Copy-Item -LiteralPath (Join-Path $repo 'LICENSE'), (Join-Path $repo 'NOTICE.md') -Destination $package
             [IO.File]::WriteAllText((Join-Path $package 'baaa.portable'), '')
-            $launcher = @('@echo off', 'setlocal', 'start "" "%~dp0bax-app.exe" %*')
+            $launcher = @('@echo off', 'setlocal', 'start "" "%~dp0baaa-app.exe" %*')
             [IO.File]::WriteAllText((Join-Path $package 'start.cmd'), ($launcher -join "`r`n") + "`r`n", [Text.Encoding]::ASCII)
             @"
 BAAA 便携版
 
-解压到可写目录，双击 bax-app.exe 或 start.cmd 均使用程序旁的 data。备注和设置保存在 data/bax.db。
+解压到可写目录，双击 baaa-app.exe 或 start.cmd 均使用程序旁的 data。备注和设置保存在 data/bax.db（独立于原版 BAX 数据目录）。
 将 data 单独放在其他位置时，请将 BAAA_DATA_DIR 设置为该目录的完整路径。
 需要已安装 WebView2 Runtime；此 ZIP 不自动安装它，WebView2 自身缓存也不保证位于 data 内。
 切换版本前退出已运行的 BAAA。更新时保留旧 data 文件夹，复制到新版本启动器旁边。

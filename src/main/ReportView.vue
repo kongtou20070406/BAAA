@@ -35,7 +35,12 @@ import { shown } from "../shared/player-display";
 import { matchModeNames } from "../shared/match-presentation";
 import ReplayUnitList from "./ReplayUnitList.vue";
 import { prepareScene } from "../replay/scene";
-import { analyzeReplaySelfCoaching, type ReplaySelfAudit } from "./replay-audit";
+import {
+  analyzeReplaySelfCoaching,
+  loadAuditTerrain,
+  type ReplayJumpTarget,
+  type ReplaySelfAudit,
+} from "./replay-audit";
 // 回放查看器带着 three.js，打开有回放的比赛时才加载
 const MatchReplayView = defineAsyncComponent(() => import("./MatchReplayView.vue"));
 import { replayPlayerName, useMatchReplay } from "./useMatchReplay";
@@ -63,6 +68,8 @@ const replayViewRef = ref<{ seekTo: (t: number, unitId?: number | null, visionTe
 const replayAnchor = ref<HTMLElement | null>(null);
 const replayRoster = shallowRef<ScenePlayer[]>([]);
 const replaySceneCache = shallowRef<ReplaySceneFile | null>(null);
+const pendingJump = ref<ReplayJumpTarget | null>(null);
+let jumpSeq = 0;
 const auditOpen = ref(false);
 const auditLoading = ref(false);
 const auditError = ref<string | null>(null);
@@ -72,25 +79,40 @@ watch([() => props.id, isCancelled], () => {
   replayOpen.value = false;
   replayRoster.value = [];
   replaySceneCache.value = null;
+  pendingJump.value = null;
   auditOpen.value = false;
   auditLoading.value = false;
   auditError.value = null;
   audit.value = null;
   replayExpanded.value.clear();
 }, { flush: "sync" });
-function runAuditOnScene(sceneFile: ReplaySceneFile) {
+
+let auditRunSeq = 0;
+async function runAuditOnScene(sceneFile: ReplaySceneFile) {
+  const seq = ++auditRunSeq;
   const prepared = prepareScene(sceneFile);
-  audit.value = analyzeReplaySelfCoaching(prepared, props.perspectiveId ?? localId.value);
+  const terrain = await loadAuditTerrain(sceneFile.map);
+  if (seq !== auditRunSeq) return;
+  audit.value = analyzeReplaySelfCoaching(
+    prepared,
+    props.perspectiveId ?? localId.value,
+    terrain ?? undefined,
+  );
 }
 function onReplaySceneLoaded(sceneFile: ReplaySceneFile) {
   replaySceneCache.value = sceneFile;
-  if (auditOpen.value) runAuditOnScene(sceneFile);
+  if (auditOpen.value) void runAuditOnScene(sceneFile);
 }
 async function toggleAudit() {
   auditOpen.value = !auditOpen.value;
   if (!auditOpen.value) return;
   if (replaySceneCache.value) {
-    runAuditOnScene(replaySceneCache.value);
+    auditLoading.value = true;
+    try {
+      await runAuditOnScene(replaySceneCache.value);
+    } finally {
+      auditLoading.value = false;
+    }
     return;
   }
   const matchId = replay.value?.matchId ?? props.id;
@@ -103,30 +125,36 @@ async function toggleAudit() {
       return;
     }
     replaySceneCache.value = sceneFile;
-    runAuditOnScene(sceneFile);
+    await runAuditOnScene(sceneFile);
   } catch (error) {
     auditError.value = errorText(error);
   } finally {
     auditLoading.value = false;
   }
 }
+
+// 响应式消费 pendingJump：彻底移除 3s 轮询，不论异步组件与本地回放耗时多久均保证精准送达 MatchReplayView
+watch([replayViewRef, pendingJump], ([viewRef, target]) => {
+  if (!viewRef?.seekTo || !target) return;
+  viewRef.seekTo(target.t, target.unitId, target.visionTeam);
+  pendingJump.value = null;
+}, { flush: "post" });
+
 async function jumpToReplayMoment(t: number, unitId: number, visionTeam: "alpha" | "bravo") {
+  auditError.value = null;
+  pendingJump.value = { t, unitId, visionTeam, seq: ++jumpSeq };
   if (!replayOpen.value) {
     replayOpen.value = true;
-    if (!replay.value) await readReplay("local");
+  }
+  if (!replay.value) {
+    await readReplay("local");
   }
   await nextTick();
   replayAnchor.value?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  // MatchReplayView 为异步组件，首次展开时稍作轮询等待挂载完成再调用 seekTo（最多 3 秒）
-  const start = Date.now();
-  const trySeek = () => {
-    if (replayViewRef.value?.seekTo) {
-      replayViewRef.value.seekTo(t, unitId, visionTeam);
-    } else if (Date.now() - start < 3000) {
-      window.setTimeout(trySeek, 80);
-    }
-  };
-  trySeek();
+  if (!replay.value) {
+    auditError.value = "本机未找到本场回放文件，无法自动跳转；请先点击“下载本场回放”或“选择本机回放…”。";
+    pendingJump.value = null;
+  }
 }
 function toggleReplay() {
   replayOpen.value = !replayOpen.value;
@@ -489,10 +517,13 @@ function pendingText(row: HistoryRow | null | undefined): string {
           <div class="audit-kpis num">
             <span>防空雷达平台 <b>{{ audit.radarSummary.platformCount }}</b></span>
             <span>雷达开机占比 <b>{{ audit.hasRadarTelemetry ? `${audit.radarSummary.dutyCyclePct}%` : '无 0xd1 遥测' }}</b></span>
-            <span>雷达切换 <b>{{ audit.radarSummary.totalToggles }} 次</b>（{{ audit.radarSummary.togglesPerMin }}/分）</span>
+            <span>雷达切换 <b>{{ audit.radarSummary.totalToggles }} 次</b><template v-if="audit.radarSummary.togglesPerMin != null">（{{ audit.radarSummary.togglesPerMin }}/分）</template><template v-else-if="audit.radarSummary.platformCount > 0">（短时样本）</template></span>
             <span :class="{ bad: audit.radarSummary.radarOnDeaths > 0 }">开雷达阵亡 <b>{{ audit.radarSummary.radarOnDeaths }}</b></span>
             <span>盲区阵亡 <b>{{ audit.visionSummary.visionGapDeaths }}/{{ audit.visionSummary.totalFriendlyDeaths }}</b>（{{ audit.visionSummary.visionGapSharePct }}%）</span>
             <span>侦察覆盖 <b>{{ audit.visionSummary.reconUptimePct }}%</b></span>
+            <span class="audit-terrain-tag" :class="audit.terrainMode">
+              {{ audit.terrainMode === 'heightfield' ? '高程通视（含地形高差，未计树林/建筑遮蔽）' : '平地近似（未计地形高差/树林/建筑遮蔽）' }}
+            </span>
           </div>
           <p v-if="!audit.hasRadarTelemetry" class="hint">该回放缺少 0xd1 实时雷达遥测流，雷达开关统计不可用；视野盲区阵亡按未开雷达通视估算。</p>
           <div v-if="audit.radarOnDeathEvents.length" class="audit-section">
@@ -667,6 +698,17 @@ function pendingText(row: HistoryRow | null | undefined): string {
 .audit-kpis { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--bax-soft); }
 .audit-kpis b { color: var(--bax-fg); }
 .audit-kpis .bad b { color: var(--bax-bad); }
+.audit-terrain-tag {
+  padding: 0 6px;
+  border-radius: 3px;
+  font-size: calc(11px * var(--bax-font-scale));
+  background: var(--bax-surface);
+  color: var(--bax-muted);
+}
+.audit-terrain-tag.flat_approx {
+  background: color-mix(in srgb, var(--bax-warn) 16%, transparent);
+  color: var(--bax-warn);
+}
 .audit-section { display: grid; gap: 4px; }
 .audit-list {
   list-style: none;

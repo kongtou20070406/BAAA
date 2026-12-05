@@ -105,6 +105,18 @@ function remove(index: number) {
   edit();
 }
 
+function setAllEnabled(enabled: boolean) {
+  if (!drafts.value.length) return;
+  for (const d of drafts.value) d.enabled = enabled;
+  edit();
+}
+
+function clearAll() {
+  if (!drafts.value.length) return;
+  drafts.value = [];
+  edit();
+}
+
 async function save() {
   if (saving.value || !dirty.value) return;
   const version = revision;
@@ -196,6 +208,10 @@ async function calibrate() {
       <button :disabled="loadingPresets || saving" @click="loadRankedPresets">
         {{ loadingPresets ? "载入中…" : "载入排位三阶段预设" }}
       </button>
+      <button v-if="drafts.length" :disabled="saving" @click="setAllEnabled(!drafts.some(d => d.enabled))">
+        {{ drafts.some(d => d.enabled) ? "全部停用" : "全部启用" }}
+      </button>
+      <button v-if="drafts.length" :disabled="saving" @click="clearAll">清空全部</button>
       <button class="primary" :disabled="!dirty || saving" @click="save">{{ saving ? '保存中…' : '保存' }}</button>
       <button :disabled="!dirty || saving" @click="discard">放弃修改</button>
       <span v-if="dirty" class="hint">未保存</span>

@@ -115,6 +115,7 @@ pub fn run() {
             commands::set_overlay_hotspot,
             commands::fit_overlay,
             commands::set_overlay_visible,
+            commands::set_overlay_input_focus,
             commands::open_main_window,
             commands::open_batrace_player,
             commands::report_ui_error,
@@ -153,6 +154,7 @@ pub fn run() {
             commands::dismiss_enemy_air_timer,
             commands::get_overlay_cover,
             commands::search_unit_specs,
+            commands::list_specializations,
             commands::get_unit_spec,
             commands::compute_mutual_spotting,
             commands::get_own_deck_brief,
@@ -245,7 +247,7 @@ pub fn run() {
 
 /// 诊断日志写到数据目录下的 `diag\`；开发版同时写到标准错误（ADR-0007）。
 fn init_diag(data_dir: Option<&Path>, verbose: bool, hidden: bool) -> DiagHandle {
-    let mut config = DiagConfig::new("bax-app");
+    let mut config = DiagConfig::new("baaa-app");
     config.file_dir = data_dir.map(diag::diag_dir);
     config.stderr = if cfg!(debug_assertions) {
         StderrOutput::FollowLevel

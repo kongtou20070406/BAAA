@@ -57,6 +57,12 @@ jobs:
       - name: Verify installer against embedded public key
         shell: pwsh
         run: |
+          $conf = Get-Content 'src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json
+          $pubkey = $conf.plugins.updater.pubkey
+          if (-not $pubkey) {
+            Write-Output 'Skipping verify-update: no updater pubkey configured in src-tauri/tauri.conf.json'
+            exit 0
+          }
           $files = @(Get-ChildItem "target/release/bundle/nsis/BAAA_*.exe" | ForEach-Object FullName)
           if ($files.Count -ne 1) { throw 'Expected one installer' }
           cargo run --locked -p bax-app --example verify-update -- @files

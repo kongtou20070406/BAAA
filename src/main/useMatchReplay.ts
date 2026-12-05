@@ -13,6 +13,7 @@ export function useMatchReplay(selected: () => number | null) {
   const busy = ref("");
   const error = ref("");
   let revision = 0;
+  let inFlightRead: { id: number; action: "local" | "import" | "download"; promise: Promise<void> } | null = null;
   const remote = shallowRef<MatchDestructions | null>(null);
   const listLoading = ref(false);
   const listError = ref("");
@@ -39,28 +40,41 @@ export function useMatchReplay(selected: () => number | null) {
     }
   }
 
-  async function read(action: "local" | "import" | "download") {
+  function read(action: "local" | "import" | "download"): Promise<void> {
     const id = selected();
-    if (id == null || busy.value) return;
+    if (id == null) return Promise.resolve();
+    if (busy.value) {
+      // 若同一场比赛已有进行中的读取（如 loadDestructions 触发的后台 local 查档），共享该 Promise，不静默吞掉调用方 await
+      if (inFlightRead && inFlightRead.id === id) return inFlightRead.promise;
+      return Promise.resolve();
+    }
     const request = ++revision;
     const previousError = error.value;
     busy.value = { local: "正在查找本机回放…", import: "正在选择并读取回放…", download: "正在下载回放…" }[action];
     error.value = "";
-    try {
-      const command = { local: commands.matchReplay, import: commands.importReplay, download: commands.downloadReplay }[action];
-      const result = await command(id);
-      if (request !== revision) return;
-      if (result?.matchId === id) replay.value = result;
-      else if (action === "import" && !result) error.value = previousError;
-    } catch (e) {
-      if (request === revision) error.value = errorText(e);
-    } finally {
-      if (request === revision) busy.value = "";
-    }
+    const promise = (async () => {
+      try {
+        const command = { local: commands.matchReplay, import: commands.importReplay, download: commands.downloadReplay }[action];
+        const result = await command(id);
+        if (request !== revision) return;
+        if (result?.matchId === id) replay.value = result;
+        else if (action === "import" && !result) error.value = previousError;
+      } catch (e) {
+        if (request === revision) error.value = errorText(e);
+      } finally {
+        if (request === revision) {
+          busy.value = "";
+          inFlightRead = null;
+        }
+      }
+    })();
+    inFlightRead = { id, action, promise };
+    return promise;
   }
 
   watch(selected, () => {
     revision++;
+    inFlightRead = null;
     listRevision++;
     remote.value = null;
     listLoading.value = false;

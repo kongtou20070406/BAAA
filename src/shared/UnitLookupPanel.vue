@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 1.3.0 全兵种光学/隐蔽/雷达/装甲速查与双向互见距离计算器（100% EAC 安全只读静态目录）。
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 
 import type { AltitudeBand } from "./bindings/AltitudeBand";
 import type { CoverKind } from "./bindings/CoverKind";
@@ -8,9 +8,12 @@ import type { SpottingResult } from "./bindings/SpottingResult";
 import type { UnitSpec } from "./bindings/UnitSpec";
 import { commands, errorText } from "./engine";
 
-defineProps<{ compact?: boolean }>();
+const props = defineProps<{ compact?: boolean; autofocus?: boolean }>();
+const emit = defineEmits<{ requestFocus: [] }>();
 
+const searchInput = ref<HTMLInputElement | null>(null);
 const query = ref("");
+const activeFilter = ref<string>("all");
 const results = ref<UnitSpec[]>([]);
 const searching = ref(false);
 const failure = ref<string | null>(null);
@@ -27,12 +30,22 @@ const firingA = ref(false);
 const firingB = ref(false);
 const spotting = ref<SpottingResult | null>(null);
 
-const quickQueries = ["S-300", "Patriot", "Pantsir", "F-35", "F-22", "Scout", "T-14", "Apache"];
+const categoryFilters = [
+  { key: "all", label: "全部" },
+  { key: "radar", label: "防空雷达" },
+  { key: "recon", label: "侦察" },
+  { key: "tank", label: "主战" },
+  { key: "heli", label: "直升机" },
+  { key: "stealth", label: "隐身/重空" },
+  { key: "arty", label: "火炮/导弹" },
+] as const;
+const quickQueries = ["S300", "Patriot", "铠甲", "F35", "F22", "狙击", "T14", "阿帕奇"];
 
 let searchSeq = 0;
-async function runSearch(text: string) {
+async function runSearch(text: string, filter: string) {
   const q = text.trim();
-  if (!q) {
+  const f = filter === "all" ? null : filter;
+  if (!q && !f) {
     results.value = [];
     return;
   }
@@ -40,7 +53,7 @@ async function runSearch(text: string) {
   searching.value = true;
   failure.value = null;
   try {
-    const found = await commands.searchUnitSpecs(q, 18);
+    const found = await commands.searchUnitSpecs(q, 24, f);
     if (seq === searchSeq) results.value = found;
   } catch (error) {
     if (seq === searchSeq) failure.value = errorText(error);
@@ -49,8 +62,8 @@ async function runSearch(text: string) {
   }
 }
 
-watch(query, (val) => {
-  void runSearch(val);
+watch([query, activeFilter], ([val, f]) => {
+  void runSearch(val, f);
 });
 
 async function refreshSpotting() {
@@ -113,6 +126,10 @@ function swapSlots() {
 const activeSpec = computed(() => slotA.value ?? results.value[0] ?? null);
 
 onMounted(async () => {
+  if (props.autofocus) {
+    await nextTick();
+    searchInput.value?.focus();
+  }
   // 默认装载一对常用参照：S-300V4 (#156) vs F-22 (#297)，开窗立即可测雷达开/关差异
   try {
     const [a, b] = await Promise.all([commands.getUnitSpec(156), commands.getUnitSpec(297)]);
@@ -128,12 +145,25 @@ onMounted(async () => {
   <section class="lookup" :class="{ compact }">
     <div class="search-bar">
       <input
+        ref="searchInput"
         v-model="query"
         type="text"
         class="search-input"
-        placeholder="输入 1.3.0 兵种名或 ID（如 Pantsir / F-35 / 156）"
+        placeholder="搜 1.3.0 兵种：支持 F35/S300/ID 或 铠甲/爱国者/海马斯"
+        @mousedown="emit('requestFocus')"
       />
-      <button v-if="query" type="button" class="mini" @click="query = ''">清</button>
+      <button v-if="query || activeFilter !== 'all'" type="button" class="mini" @click="query = ''; activeFilter = 'all'">清</button>
+    </div>
+
+    <div class="quick-chips" role="group" aria-label="免打字兵种分类">
+      <button
+        v-for="cat in categoryFilters"
+        :key="cat.key"
+        type="button"
+        class="chip cat"
+        :class="{ active: activeFilter === cat.key }"
+        @click="activeFilter = activeFilter === cat.key ? 'all' : cat.key"
+      >{{ cat.label }}</button>
     </div>
 
     <div class="quick-chips">
@@ -276,6 +306,8 @@ onMounted(async () => {
   cursor: pointer;
 }
 .chip:hover, .mini:hover { color: var(--bax-fg); border-color: var(--bax-accent); }
+.chip.cat.active { border-color: var(--bax-accent); color: var(--bax-fg); font-weight: 600; background: color-mix(in srgb, var(--bax-accent) 20%, transparent); }
+.lookup.compact .duel-grid { grid-template-columns: 1fr; gap: 6px; }
 .result-list {
   list-style: none;
   margin: 0;

@@ -158,8 +158,8 @@ function phaseSegFill(idx: number): number {
         </div>
       </div>
 
-      <!-- 底部点位控制条：呼应原版青色方块 / 红色菱形，居中醒目 -->
-      <div class="zone-strip" :data-tauri-drag-region="drag" title="双方当前占领点位数量">
+      <!-- 底部点位控制条：呼应原版青色方块 / 红色菱形，居中醒目（compact 模式严格控高 115px，换算预算放入 tooltip 与副签，不额外向下撑高） -->
+      <div class="zone-strip" :data-tauri-drag-region="drag" :title="budgetNote ? `双方当前占领点位数量\n${budgetNote}` : '双方当前占领点位数量'">
         <span class="zone-pips mine">
           <i v-for="i in status.own.zones" :key="'oz'+i" class="pip-own" />
         </span>
@@ -172,7 +172,6 @@ function phaseSegFill(idx: number): number {
           <i v-for="i in status.enemy.zones" :key="'ez'+i" class="pip-enemy" />
         </span>
       </div>
-      <div v-if="budgetNote" class="budget-line num" :data-tauri-drag-region="drag">{{ budgetNote }}</div>
     </template>
 
     <template v-else>

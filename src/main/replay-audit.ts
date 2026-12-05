@@ -1,14 +1,22 @@
 // 战后「雷达微操与视野自检」纯分析模块（严格客观自查指标，绝不做启发式反作弊定罪）。
 // 直接复用回放场景（0xd1 0x00 实时雷达开关流）、1.3.0 单位规格与 3D/通视视野引擎。
 
-import { isRadarActiveAt, sampleTrack, type ReplayScene, type SceneUnit } from "../replay/scene";
-import { unitSpecById } from "../replay/unit-specs";
+import { isRadarActiveAt, lowerBound, sampleTrack, type ReplayScene, type SceneUnit } from "../replay/scene";
+import { FOW_CONFIG, unitSpecById } from "../replay/unit-specs";
 import {
   DEFAULT_VISIBILITY_RULES,
   estimateTeamVisibility,
   type TeamSide,
   type VisibilityTerrain,
 } from "../replay/visibility";
+import { fetchMapIndex, matchMapIndexEntry, type RawMapInfo } from "../shared/map-brief";
+
+export interface ReplayJumpTarget {
+  t: number;
+  unitId: number;
+  visionTeam: TeamSide;
+  seq: number;
+}
 
 export interface RadarOnDeathEvent {
   t: number;
@@ -38,22 +46,26 @@ export interface RadarUnitMicroStat {
   radarOnSecs: number;
   dutyCyclePct: number;
   toggles: number;
-  togglesPerMin: number;
+  /** 存活不足 15 秒时置 null，避免短时样本误标“/分”。 */
+  togglesPerMin: number | null;
   diedWithRadarOn: boolean;
   selfOwned: boolean;
 }
+
+export type AuditTerrainMode = "heightfield" | "flat_approx";
 
 export interface ReplaySelfAudit {
   team: TeamSide;
   observerPlayerId: number | null;
   hasRadarTelemetry: boolean;
+  terrainMode: AuditTerrainMode;
   radarSummary: {
     platformCount: number;
     totalAliveSecs: number;
     totalRadarOnSecs: number;
     dutyCyclePct: number;
     totalToggles: number;
-    togglesPerMin: number;
+    togglesPerMin: number | null;
     radarOnDeaths: number;
   };
   radarUnits: RadarUnitMicroStat[];
@@ -71,6 +83,88 @@ export interface ReplaySelfAudit {
 const FLAT_TERRAIN: VisibilityTerrain = {
   height: () => 0,
 };
+
+const cachedAuditTerrains = new Map<string, Promise<VisibilityTerrain | null>>();
+
+/** 轻量加载地图高度场供自检通视估算（仅加载 map.json + terrain-heights.bin，无需启动 Three.js）。 */
+export function loadAuditTerrain(
+  sceneMap: string | null | undefined,
+  base = "/replay-maps",
+): Promise<VisibilityTerrain | null> {
+  if (!sceneMap) return Promise.resolve(null);
+  const root = base.replace(/\/$/, "");
+  const cacheKey = `${root}:${sceneMap.toLowerCase()}`;
+  let pending = cachedAuditTerrains.get(cacheKey);
+  if (!pending) {
+    pending = (async () => {
+      const index = await fetchMapIndex(root);
+      const entry = matchMapIndexEntry(index, sceneMap);
+      if (!entry) return null;
+      const infoRes = await fetch(`${root}/${entry.slug}/map.json`);
+      if (!infoRes.ok) return null;
+      const info = (await infoRes.json()) as RawMapInfo;
+      const h = info.heights;
+      if (!h) return null;
+      const binRes = await fetch(`${root}/${entry.slug}/terrain-heights.bin`);
+      if (!binRes.ok) return null;
+      const buf = await binRes.arrayBuffer();
+      const raw = new Int16Array(buf);
+      if (raw.length < h.cols * h.rows) return null;
+      const [ox, oz] = h.origin;
+      const { cols, rows, step, scale } = h;
+      const terrain: VisibilityTerrain = {
+        height(x: number, z: number): number {
+          const fc = (x - ox) / step;
+          const fr = (z - oz) / step;
+          const c0 = Math.max(0, Math.min(cols - 1, Math.floor(fc)));
+          const r0 = Math.max(0, Math.min(rows - 1, Math.floor(fr)));
+          const c1 = Math.min(cols - 1, c0 + 1);
+          const r1 = Math.min(rows - 1, r0 + 1);
+          const tx = Math.max(0, Math.min(1, fc - c0));
+          const tz = Math.max(0, Math.min(1, fr - r0));
+          const h00 = raw[r0 * cols + c0] * scale;
+          const h10 = raw[r0 * cols + c1] * scale;
+          const h01 = raw[r1 * cols + c0] * scale;
+          const h11 = raw[r1 * cols + c1] * scale;
+          const top = h00 + (h10 - h00) * tx;
+          const bot = h01 + (h11 - h01) * tx;
+          return top + (bot - top) * tz;
+        },
+      };
+      return terrain;
+    })().catch(() => {
+      cachedAuditTerrains.delete(cacheKey);
+      return null;
+    });
+    cachedAuditTerrains.set(cacheKey, pending);
+  }
+  return pending;
+}
+
+/** 回溯长程导弹/炮弹发射时刻（最多 35s），避免因航时超过 6s 开火暴露窗而误报已点亮发射车为“盲区”。 */
+function findKillerLaunchTime(scene: ReplayScene, killerId: number, victimId: number, deathT: number): number | null {
+  let bestT: number | null = null;
+  for (const m of scene.missiles) {
+    if (m.born > deathT) break;
+    if (m.source !== killerId) continue;
+    const dt = deathT - m.born;
+    if (dt < 1.5 || dt > 35) continue;
+    if (m.target != null && m.target !== victimId) continue;
+    if (m.end >= deathT - 2.5 && (bestT === null || m.born > bestT)) {
+      bestT = m.born;
+    }
+  }
+  if (bestT !== null) return bestT;
+
+  const startIdx = lowerBound(scene.shots, deathT - 25, s => s.t);
+  for (let i = startIdx; i < scene.shots.length && scene.shots[i].t <= deathT - 1.5; i++) {
+    const s = scene.shots[i];
+    if (s.shooter !== killerId) continue;
+    if (s.target !== 0 && s.target !== victimId) continue;
+    bestT = s.t;
+  }
+  return bestT;
+}
 
 function isRadarHardwareUnit(u: SceneUnit): boolean {
   if ((u.radar?.length ?? 0) > 0) return true;
@@ -182,7 +276,7 @@ export function analyzeReplaySelfCoaching(
     totalToggles += stats.toggles;
 
     const dutyCyclePct = aliveSecs > 0 ? Math.round((stats.onSecs / aliveSecs) * 1000) / 10 : 0;
-    const togglesPerMin = aliveSecs >= 15 ? Math.round((stats.toggles / (aliveSecs / 60)) * 10) / 10 : stats.toggles;
+    const togglesPerMin = aliveSecs >= 15 ? Math.round((stats.toggles / (aliveSecs / 60)) * 10) / 10 : null;
 
     radarUnits.push({
       unitId: u.id,
@@ -257,22 +351,37 @@ export function analyzeReplaySelfCoaching(
     const killer = scene.byId.get(killerId);
     if (!killer || playerTeam.get(killer.player) === team) continue;
 
-    // 按 0.5s 粒度复用全队视野快照，大对局也保持毫秒级完成
-    const probeT = Math.max(0, Math.round((t - 0.5) * 2) / 2);
-    let vis = visCache.get(probeT);
-    if (!vis) {
-      vis = estimateTeamVisibility(scene, terrain, team, probeT, undefined, {
-        ...DEFAULT_VISIBILITY_RULES,
-        assumeRadarWhenMissing: false,
-      });
-      visCache.set(probeT, vis);
+    // 按 0.5s 粒度复用全队视野快照；对长程弹药同时核对发射窗口（避免航时 >6s 过期误判）
+    const getVisAt = (rawT: number) => {
+      const probeT = Math.max(0, Math.round(rawT * 2) / 2);
+      let vis = visCache.get(probeT);
+      if (!vis) {
+        vis = estimateTeamVisibility(scene, terrain, team, probeT, undefined, {
+          ...DEFAULT_VISIBILITY_RULES,
+          assumeRadarWhenMissing: false,
+        });
+        visCache.set(probeT, vis);
+      }
+      return { probeT, vis };
+    };
+
+    const impactCheck = getVisAt(t - 0.5);
+    const impactVis = impactCheck.vis.get(killer.id);
+    const launchT = findKillerLaunchTime(scene, killer.id, victim.id, t);
+    let spottedAtLaunch = false;
+    if (launchT !== null) {
+      const launchVis = getVisAt(launchT + 0.25).vis.get(killer.id);
+      if (launchVis && launchVis.state !== "hidden") {
+        spottedAtLaunch = true;
+      }
     }
 
-    const killerVis = vis.get(killer.id);
-    if (killerVis && killerVis.state === "hidden") {
+    if (impactVis && impactVis.state === "hidden" && !spottedAtLaunch) {
+      const sampleT = launchT !== null ? launchT : impactCheck.probeT;
       let distanceM: number | null = null;
-      if (sampleTrack(victim.track, probeT, posA) && sampleTrack(killer.track, probeT, posB)) {
-        distanceM = Math.round(Math.hypot(posA.x - posB.x, posA.z - posB.z));
+      if (sampleTrack(victim.track, sampleT, posA) && sampleTrack(killer.track, sampleT, posB)) {
+        // 严格对齐 1 wu = 2 UI m（FOW_CONFIG.worldToDisplayScale = 2.0）
+        distanceM = Math.round(Math.hypot(posA.x - posB.x, posA.z - posB.z) * FOW_CONFIG.worldToDisplayScale);
       }
       visionGapEvents.push({
         t: Math.round(t * 10) / 10,
@@ -293,7 +402,7 @@ export function analyzeReplaySelfCoaching(
     : 0;
   const overallTogglesPerMin = totalAliveSecs >= 15
     ? Math.round((totalToggles / (totalAliveSecs / 60)) * 10) / 10
-    : totalToggles;
+    : null;
   const visionGapSharePct = totalFriendlyDeaths > 0
     ? Math.round((visionGapEvents.length / totalFriendlyDeaths) * 1000) / 10
     : 0;
@@ -302,6 +411,7 @@ export function analyzeReplaySelfCoaching(
     team,
     observerPlayerId,
     hasRadarTelemetry: scene.hasRadarTelemetry,
+    terrainMode: terrain === FLAT_TERRAIN ? "flat_approx" : "heightfield",
     radarSummary: {
       platformCount: radarUnits.length,
       totalAliveSecs: Math.round(totalAliveSecs),

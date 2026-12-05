@@ -17,6 +17,7 @@ import type { PlayerSearchHit } from "./bindings/PlayerSearchHit";
 import type { ReminderPreset } from "./bindings/ReminderPreset";
 import type { ReminderRule } from "./bindings/ReminderRule";
 import type { DeckCooldownEstimate } from "./bindings/DeckCooldownEstimate";
+import type { SpecOption } from "./bindings/SpecOption";
 import type { SpottingQuery } from "./bindings/SpottingQuery";
 import type { SpottingResult } from "./bindings/SpottingResult";
 import type { ThreatBrief } from "./bindings/ThreatBrief";
@@ -71,8 +72,12 @@ export interface OwnDeckCardView {
   transportCount: number;
 }
 
+export type OwnDeckSource = "matchLog" | "manual" | "previewFallback" | "none";
+
 export interface OwnDeckBrief {
   deckName: string | null;
+  deckSource: OwnDeckSource;
+  decksDirPath: string | null;
   availableDecks: string[];
   spec1: number | null;
   spec2: number | null;
@@ -201,6 +206,8 @@ export const commands = {
     extra: { x: number; y: number; width: number; height: number }[] = [],
   ) => invoke<void>("set_overlay_hotspot", { hotspot, extra }),
   setOverlayVisible: (visible: boolean) => invoke<void>("set_overlay_visible", { visible }),
+  /** 切换悬浮窗的可逆键盘输入焦点（打开搜索抽屉时获焦，关闭/Esc 时无感还给游戏）。 */
+  setOverlayInputFocus: (enabled: boolean) => invoke<void>("set_overlay_input_focus", { enabled }),
   /** 按内容调整悬浮窗大小，逻辑像素。开启吸附边缘时外壳保持贴着的边。 */
   fitOverlay: (width: number, height: number, tooltipTop: number | null) => invoke<void>("fit_overlay", { width, height, tooltipTop }),
   openMainWindow: () => invoke<void>("open_main_window"),
@@ -249,8 +256,10 @@ export const commands = {
   fetchReport: (id: number) => invoke<void>("fetch_report", { id }),
   /** 省略文件时导入当前目录里的全部游戏日志。 */
   importHistory: (files?: string[]) => invoke<ImportSummary>("import_history", { files }),
-  /** 1.3.0 兵种目录速查（按 ID 或名称关键字）。 */
-  searchUnitSpecs: (query: string, limit = 24) => invoke<UnitSpec[]>("search_unit_specs", { query, limit }),
+  /** 1.3.0 兵种目录速查（支持去符号规范化、中文简称与兵种分类筛选）。 */
+  searchUnitSpecs: (query: string, limit = 24, filter: string | null = null) =>
+    invoke<UnitSpec[]>("search_unit_specs", { query, filter, limit }),
+  listSpecializations: () => invoke<SpecOption[]>("list_specializations"),
   getUnitSpec: (id: number) => invoke<UnitSpec | null>("get_unit_spec", { id }),
   /** 计算两单位在无遮挡通视线下的双向发现距离（UI 米）。 */
   computeMutualSpotting: (query: SpottingQuery) => invoke<SpottingResult | null>("compute_mutual_spotting", { query }),

@@ -17,7 +17,7 @@ import {
   worstContrast,
 } from "../shared/appearance";
 import { commands, errorText, useAppStatus, useSnapshot, type SourceCheck } from "../shared/engine";
-import { type DiagSettings, saveSetting, useSetting } from "../shared/settings";
+import { type DiagSettings, type Hotkeys, saveSetting, useSetting } from "../shared/settings";
 import { appearanceRevision } from "../shared/skin";
 import { type SkinId, skins } from "../shared/skins";
 import PlayerDisplaySettings from "./PlayerDisplaySettings.vue";
@@ -166,6 +166,7 @@ const toggleLockKey = ref("");
 const toggleUnitLookupKey = ref("");
 const toggleMapBriefKey = ref("");
 const triggerRadarPacerKey = ref("");
+const recordingSlot = ref<keyof Hotkeys | null>(null);
 watch(
   hotkeys,
   (value) => {
@@ -178,6 +179,51 @@ watch(
   { immediate: true },
 );
 
+const hotkeyRefs: Record<keyof Hotkeys, typeof toggleOverlayKey> = {
+  toggleOverlay: toggleOverlayKey,
+  toggleLock: toggleLockKey,
+  toggleUnitLookup: toggleUnitLookupKey,
+  toggleMapBrief: toggleMapBriefKey,
+  triggerRadarPacer: triggerRadarPacerKey,
+};
+
+function formatRecordedShortcut(event: KeyboardEvent): string | null {
+  const key = event.key;
+  if (key === "Control" || key === "Alt" || key === "Shift" || key === "Meta") return null;
+  const parts: string[] = [];
+  if (event.ctrlKey) parts.push("Ctrl");
+  if (event.altKey) parts.push("Alt");
+  if (event.shiftKey) parts.push("Shift");
+  if (event.metaKey) parts.push("Super");
+  let main = "";
+  if (/^[a-zA-Z]$/.test(key)) main = key.toUpperCase();
+  else if (/^[0-9]$/.test(key)) main = key;
+  else if (/^F([1-9]|1[0-2])$/i.test(key)) main = key.toUpperCase();
+  else if (key === " ") main = "Space";
+  else if (["Tab", "Enter", "Home", "End", "PageUp", "PageDown", "Insert"].includes(key)) main = key;
+  else return null;
+  if (!parts.length && !/^F([1-9]|1[0-2])$/.test(main)) return null;
+  parts.push(main);
+  return parts.join("+");
+}
+
+function captureHotkey(event: KeyboardEvent, slot: keyof Hotkeys) {
+  if (event.key === "Escape") {
+    recordingSlot.value = null;
+    (event.target as HTMLInputElement | null)?.blur();
+    return;
+  }
+  if (event.key === "Backspace" || event.key === "Delete") {
+    hotkeyRefs[slot].value = "";
+    recordingSlot.value = null;
+    return;
+  }
+  const combo = formatRecordedShortcut(event);
+  if (!combo) return;
+  hotkeyRefs[slot].value = combo;
+  recordingSlot.value = null;
+}
+
 const saveHotkeys = () =>
   run(() =>
     saveSetting(hotkeys.value, "ui.hotkeys", {
@@ -187,6 +233,18 @@ const saveHotkeys = () =>
       toggleMapBrief: toggleMapBriefKey.value.trim(),
       triggerRadarPacer: triggerRadarPacerKey.value.trim(),
     }),
+  );
+
+const resetHotkeys = () =>
+  run(() =>
+    saveSetting(hotkeys.value, "ui.hotkeys", {
+      toggleOverlay: "Ctrl+Alt+B",
+      toggleLock: "Ctrl+Alt+L",
+      toggleUnitLookup: "Ctrl+Alt+U",
+      toggleMapBrief: "Ctrl+Alt+M",
+      triggerRadarPacer: "Ctrl+Alt+R",
+    }),
+    "已恢复默认快捷键",
   );
 
 // ---------------------------------------------------------------- 诊断
@@ -227,7 +285,7 @@ async function exportDiag() {
     <p v-else-if="update.automatic" class="hint">后台下载新版。退出 BAAA 时，若游戏已关闭，将静默安装。下次启动即为新版。</p>
     <p v-else class="hint">可手动检查新版并选择安装时间。</p>
     <div class="row">
-      <button :disabled="updateBusy" @click="updateAction(commands.checkUpdate)">{{ update.state === 'checking' ? '正在检查…' : '检查更新' }}</button>
+      <button v-if="update.state !== 'disabled'" :disabled="updateBusy" @click="updateAction(commands.checkUpdate)">{{ update.state === 'checking' ? '正在检查…' : '检查更新' }}</button>
       <button v-if="update.version && update.canInstall" class="primary" :disabled="updateBusy || matchActive" @click="updateAction(commands.installUpdate)">{{ update.state === 'ready' ? '立即更新并重启' : '下载并安装' }} {{ update.version }}</button>
       <button @click="updateAction(commands.openReleases)">打开发布页</button>
     </div>
@@ -450,23 +508,59 @@ async function exportDiag() {
     </div>
   </section>
 
-  <section class="card">
+  <section id="hotkeys-card" class="card">
     <h2>快捷键</h2>
-    <p class="hint">格式如 Ctrl+Alt+B。留空表示不使用。</p>
+    <p class="hint">点击输入框后直接按下组合键即可录制（支持 Ctrl/Alt/Shift + 字母/数字/F1-F12）；按 Backspace 清空以禁用。</p>
     <div class="grid">
       <label>显示 / 隐藏悬浮窗</label>
-      <input v-model="toggleOverlayKey" type="text" />
+      <input
+        v-model="toggleOverlayKey"
+        type="text"
+        :placeholder="recordingSlot === 'toggleOverlay' ? '请按下组合键…' : '留空禁用'"
+        @focus="recordingSlot = 'toggleOverlay'"
+        @blur="recordingSlot = null"
+        @keydown.prevent="captureHotkey($event, 'toggleOverlay')"
+      />
       <label>锁定 / 解锁悬浮窗</label>
-      <input v-model="toggleLockKey" type="text" />
+      <input
+        v-model="toggleLockKey"
+        type="text"
+        :placeholder="recordingSlot === 'toggleLock' ? '请按下组合键…' : '留空禁用'"
+        @focus="recordingSlot = 'toggleLock'"
+        @blur="recordingSlot = null"
+        @keydown.prevent="captureHotkey($event, 'toggleLock')"
+      />
       <label>兵种光学 / 互见速查</label>
-      <input v-model="toggleUnitLookupKey" type="text" />
+      <input
+        v-model="toggleUnitLookupKey"
+        type="text"
+        :placeholder="recordingSlot === 'toggleUnitLookup' ? '请按下组合键…' : '留空禁用'"
+        @focus="recordingSlot = 'toggleUnitLookup'"
+        @blur="recordingSlot = null"
+        @keydown.prevent="captureHotkey($event, 'toggleUnitLookup')"
+      />
       <label>地图点位与地形速查</label>
-      <input v-model="toggleMapBriefKey" type="text" />
+      <input
+        v-model="toggleMapBriefKey"
+        type="text"
+        :placeholder="recordingSlot === 'toggleMapBrief' ? '请按下组合键…' : '留空禁用'"
+        @focus="recordingSlot = 'toggleMapBrief'"
+        @blur="recordingSlot = null"
+        @keydown.prevent="captureHotkey($event, 'toggleMapBrief')"
+      />
       <label>防空雷达反辐射节拍器</label>
-      <input v-model="triggerRadarPacerKey" type="text" />
+      <input
+        v-model="triggerRadarPacerKey"
+        type="text"
+        :placeholder="recordingSlot === 'triggerRadarPacer' ? '请按下组合键…' : '留空禁用'"
+        @focus="recordingSlot = 'triggerRadarPacer'"
+        @blur="recordingSlot = null"
+        @keydown.prevent="captureHotkey($event, 'triggerRadarPacer')"
+      />
     </div>
     <div class="row actions">
       <button class="primary" @click="saveHotkeys">保存快捷键</button>
+      <button type="button" @click="resetHotkeys">恢复默认</button>
     </div>
     <p v-for="error in status?.hotkeyErrors ?? []" :key="error" class="error">{{ error }}</p>
   </section>

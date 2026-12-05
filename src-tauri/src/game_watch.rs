@@ -26,7 +26,7 @@ pub struct Registration {
 impl Registration {
     pub fn new(dir: &Path) -> io::Result<Self> {
         Ok(Self {
-            watcher: std::env::current_exe()?.with_file_name("bax-game-watch.exe"),
+            watcher: std::env::current_exe()?.with_file_name("baaa-game-watch.exe"),
             dir: std::path::absolute(dir)?,
         })
     }
@@ -78,9 +78,10 @@ impl Registration {
             }
             return Ok(());
         }
-        if command.encode_utf16().count() >= 260 {
+        // Windows 注册表 Run 值支持远超 MAX_PATH 的命令行；这里按 2048 UTF-16 字符设安全上限，避免误伤中文目录与便携路径。
+        if command.encode_utf16().count() >= 2048 {
             return Err(io::Error::other(
-                "登录启动项路径过长，请缩短程序或数据目录路径",
+                "登录启动项命令行过长，请缩短程序或数据目录路径",
             ));
         }
         let (key, _) = current.create_subkey_with_flags(RUN_KEY, KEY_SET_VALUE)?;
@@ -105,7 +106,7 @@ pub fn watch(dir: &Path) -> io::Result<()> {
     else {
         return Ok(());
     };
-    let app = registration.watcher.with_file_name("bax-app.exe");
+    let app = registration.watcher.with_file_name("baaa-app.exe");
     let mut handled = false;
     while registration.enabled()? {
         if let Ok(running) = win32::running_apps() {

@@ -2,4 +2,4 @@
 import type { SpecThreatSummary } from "./SpecThreatSummary";
 import type { ThreatItem } from "./ThreatItem";
 
-export type ThreatBrief = { enemySpecs: Array<SpecThreatSummary>, threats: Array<ThreatItem>, counterGaps: Array<string>, ownRadarUnits: Array<string>, ownDeckLoaded: boolean, };
+export type ThreatBrief = { enemySpecs: Array<SpecThreatSummary>, threats: Array<ThreatItem>, counterGaps: Array<string>, warnings: Array<string>, ownRadarUnits: Array<string>, ownDeckLoaded: boolean, };

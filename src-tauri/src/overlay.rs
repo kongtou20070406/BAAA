@@ -121,10 +121,12 @@ impl Hotspot {
 #[derive(Debug, Default)]
 struct Pointer {
     locked: bool,
+    /// 局内抽屉输入模式（如 Ctrl+Alt+U 兵种搜索）激活时暂停自动鼠标穿透。
+    input_active: bool,
     hotspot: Option<Hotspot>,
-    /// 锁定时同样要能点的其它区域（空军计时的按钮）。
+    /// 锁定时同样要能点的其它区域（空军计时的按钮与战术抽屉）。
     extra: Vec<Hotspot>,
-    /// 当前是否穿透。锁定时为 `true`，鼠标在锁按钮上时暂时为 `false`。
+    /// 当前是否穿透。锁定时为 `true`，鼠标在热点上或输入模式开启时暂时为 `false`。
     passthrough: bool,
     /// 每次锁定加一；旧的轮询线程看到编号变了就退出。
     generation: u64,
@@ -139,6 +141,8 @@ struct OverlayState {
     /// 用户主动拖动过悬浮窗后不再自动归位到顶部正中，保持完全自由滑动。
     cover_user_moved: AtomicBool,
     cover_placed_once: AtomicBool,
+    /// 输入模式开启前的前台窗口句柄（通常是 Broken Arrow 游戏窗口），关闭输入模式时归还焦点。
+    input_focus_prev: Mutex<Option<usize>>,
     /// 每次移动加一，只在最后一次移动停下后贴边。
     moves: Arc<AtomicU64>,
     pointer: Arc<Mutex<Pointer>>,
@@ -209,8 +213,8 @@ pub fn create(
         .update_status(app, |s| s.overlay_locked = settings.locked);
 
     let handle = app.clone();
-    window.on_window_event(move |event| {
-        if let WindowEvent::Moved(_) = event {
+    window.on_window_event(move |event| match event {
+        WindowEvent::Moved(_) => {
             #[cfg(windows)]
             if crate::win32::mouse_button_down() {
                 handle
@@ -220,6 +224,11 @@ pub fn create(
             }
             schedule_snap(&handle);
         }
+        // 用户点击回到游戏或 Alt+Tab 切走时，自动退出输入模式并恢复 WS_EX_NOACTIVATE（不抢回焦点）。
+        WindowEvent::Focused(false) => {
+            exit_input_focus_on_blur(&handle);
+        }
+        _ => {}
     });
 
     if show {
@@ -280,6 +289,9 @@ pub fn set_visible(app: &AppHandle, visible: bool, via: &'static str) {
 
 /// 所有原生可见性操作都在窗口所属线程执行。
 fn apply_visibility(app: &AppHandle, visible: bool, via: &'static str) {
+    if !visible {
+        apply_input_focus(app, false, true);
+    }
     let Some(window) = app.get_webview_window(LABEL) else {
         app.state::<AppState>()
             .update_status(app, |s| s.overlay_visible = false);
@@ -465,18 +477,18 @@ fn watch_lock_button(app: AppHandle, pointer: Arc<Mutex<Pointer>>, hwnd: isize, 
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(POLL_INTERVAL);
-            let (hotspot, extra, passthrough) = match pointer.lock() {
+            let (hotspot, extra, passthrough, input_active) = match pointer.lock() {
                 Ok(p) if p.locked && p.generation == generation => {
-                    (p.hotspot, p.extra.clone(), p.passthrough)
+                    (p.hotspot, p.extra.clone(), p.passthrough, p.input_active)
                 }
                 _ => return,
             };
             let at = crate::win32::cursor_in_window(hwnd as *mut std::ffi::c_void);
-            // 悬停样式只属于锁按钮；其它可点区域只影响穿透。
+            // 悬停样式只属于锁按钮；其它可点区域与输入模式只影响穿透。
             let over = hotspot.is_some_and(|h| at.is_some_and(|at| h.contains(at)));
             let over_extra = extra.iter().any(|h| at.is_some_and(|at| h.contains(at)));
-            // 鼠标在按钮上时不穿透
-            let wanted = !(over || over_extra);
+            // 鼠标在热点上或输入模式开启时不穿透
+            let wanted = !(input_active || over || over_extra);
             if wanted == passthrough {
                 continue;
             }
@@ -503,6 +515,79 @@ pub fn set_hotspot(app: &AppHandle, hotspot: Option<Hotspot>, extra: Vec<Hotspot
     if let Ok(mut p) = app.state::<OverlayState>().pointer.lock() {
         p.hotspot = hotspot;
         p.extra = extra;
+    }
+}
+
+/// 切换悬浮窗的可逆输入焦点模式（仅在兵种速查等需要键盘输入时调用，退出时归还焦点给游戏）。
+pub fn set_input_focus(app: &AppHandle, enabled: bool) -> tauri::Result<()> {
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        apply_input_focus(&handle, enabled, true);
+    })
+}
+
+fn exit_input_focus_on_blur(app: &AppHandle) {
+    let active = app
+        .try_state::<OverlayState>()
+        .and_then(|s| s.pointer.lock().ok().map(|p| p.input_active))
+        .unwrap_or(false);
+    if !active {
+        return;
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        apply_input_focus(&handle, false, false);
+    });
+}
+
+fn apply_input_focus(app: &AppHandle, enabled: bool, restore_previous: bool) {
+    let Some(overlay) = app.try_state::<OverlayState>() else {
+        return;
+    };
+    let Some(window) = app.get_webview_window(LABEL) else {
+        return;
+    };
+    let (locked, changed) = match overlay.pointer.lock() {
+        Ok(mut p) => {
+            let changed = p.input_active != enabled;
+            p.input_active = enabled;
+            if enabled {
+                p.passthrough = false;
+            } else if p.locked {
+                p.passthrough = true;
+            }
+            (p.locked, changed)
+        }
+        Err(_) => return,
+    };
+    if !changed && !enabled {
+        return;
+    }
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        if enabled {
+            let prev = crate::win32::set_input_focus(hwnd.0, true, None);
+            if let Ok(mut saved) = overlay.input_focus_prev.lock()
+                && saved.is_none()
+            {
+                *saved = prev;
+            }
+        } else {
+            let prev = overlay
+                .input_focus_prev
+                .lock()
+                .ok()
+                .and_then(|mut s| s.take());
+            let target = restore_previous.then_some(prev).flatten();
+            crate::win32::set_input_focus(hwnd.0, false, target);
+            if locked {
+                crate::win32::set_passthrough(hwnd.0, true);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, locked, restore_previous);
     }
 }
 

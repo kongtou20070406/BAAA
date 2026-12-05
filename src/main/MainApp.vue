@@ -26,6 +26,12 @@ async function openUpdate() {
   await nextTick();
   document.getElementById("app-update")?.focus();
 }
+const hotkeyErrors = computed(() => appStatus.value?.hotkeyErrors ?? []);
+async function openHotkeys() {
+  openTab("settings");
+  await nextTick();
+  document.getElementById("hotkeys-card")?.scrollIntoView({ behavior: "smooth", block: "center" });
+}
 const panels = { match: MatchPanel, history: HistoryPanel, players: PlayersPanel, reminders: RemindersPanel, settings: SettingsPanel };
 /** 导航与刊头上的页名；英文代号只在皮肤打开刊头时显示 */
 const pages: Record<Tab, { title: string; code: string }> = {
@@ -73,6 +79,10 @@ const apiLine = computed(() => {
           <span class="mast-title">{{ pages[tab].title }}</span>
           <span class="mast-code">{{ pages[tab].code }}</span>
         </header>
+        <div v-if="hotkeyErrors.length" class="hotkey-banner" role="alert">
+          <span>⚠ {{ hotkeyErrors.length }} 项全局快捷键注册失败：{{ hotkeyErrors[0] }}</span>
+          <button type="button" @click="openHotkeys">前往设置修改</button>
+        </div>
         <KeepAlive include="PlayersPanel,RemindersPanel">
           <component :is="panels[tab]" />
         </KeepAlive>
@@ -201,6 +211,21 @@ main {
 
 .panel-content {
   padding: calc(20px * var(--bax-density)) calc(24px * var(--bax-density));
+}
+.hotkey-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: calc(12px * var(--bax-density));
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--bax-warn) 55%, transparent);
+  border-left: 3px solid var(--bax-warn);
+  border-radius: var(--bax-radius-sm);
+  background: color-mix(in srgb, var(--bax-warn) 12%, transparent);
+  color: var(--bax-fg);
+  font-size: calc(12px * var(--bax-font-scale));
 }
 
 .masthead {
