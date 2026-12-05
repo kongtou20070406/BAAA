@@ -14,7 +14,13 @@ import type { PlayerDetail } from "./bindings/PlayerDetail";
 import type { PlayerHit } from "./bindings/PlayerHit";
 import type { PlayerSearchResponse } from "./bindings/PlayerSearchResponse";
 import type { PlayerSearchHit } from "./bindings/PlayerSearchHit";
+import type { ReminderPreset } from "./bindings/ReminderPreset";
 import type { ReminderRule } from "./bindings/ReminderRule";
+import type { DeckCooldownEstimate } from "./bindings/DeckCooldownEstimate";
+import type { SpottingQuery } from "./bindings/SpottingQuery";
+import type { SpottingResult } from "./bindings/SpottingResult";
+import type { ThreatBrief } from "./bindings/ThreatBrief";
+import type { UnitSpec } from "./bindings/UnitSpec";
 import type { JsonValue } from "./bindings/serde_json/JsonValue";
 import type { Snapshot } from "./bindings/Snapshot";
 import type { StrengthRating } from "./bindings/StrengthRating";
@@ -22,8 +28,65 @@ import type { StrengthRating } from "./bindings/StrengthRating";
 export interface AxisDistribution { values: number[]; matches: number; playerGames: number }
 export type RadarDistributions = Partial<Record<string, AxisDistribution>>;
 
+export type OverlayAction = "unit-lookup" | "map-brief" | "radar-pacer";
+
+export type DeckCategory =
+  | "recon"
+  | "infantry"
+  | "groundCombatVehicles"
+  | "support"
+  | "logistic"
+  | "helicopters"
+  | "aircrafts";
+
+export interface AirLoadoutView {
+  unitId: number;
+  name: string;
+  country: string;
+  cost: number;
+  unscathed: number;
+  outOfAmmo: number;
+  destroyed: number;
+  nuke: boolean;
+  options: string[];
+}
+
+export interface OwnDeckCardView {
+  category: DeckCategory;
+  unitId: number;
+  name: string;
+  count: number;
+  cost: number;
+  opticsGround: number;
+  opticsLowAlt: number;
+  opticsHighAlt: number;
+  stealth: number;
+  radarLowAlt: number;
+  radarHighAlt: number;
+  isAirDefenseRadar: boolean;
+  airLoadout: AirLoadoutView | null;
+  groundCooldown: DeckCooldownEstimate | null;
+  transportId: number | null;
+  transportName: string | null;
+  transportCount: number;
+}
+
+export interface OwnDeckBrief {
+  deckName: string | null;
+  availableDecks: string[];
+  spec1: number | null;
+  spec2: number | null;
+  liveGameVersion: string | null;
+  airCatalogVersion: string;
+  groundCooldownCatalogVersion: string;
+  cards: OwnDeckCardView[];
+  radarCardCount: number;
+  totalCards: number;
+}
+
 const SNAPSHOT_EVENT = "bax://snapshot";
 const APP_STATUS_EVENT = "bax://app";
+const OVERLAY_ACTION_EVENT = "bax://overlay-action";
 
 export interface HudCover {
   active: boolean;
@@ -95,6 +158,11 @@ export function useSnapshot(): ShallowRef<Snapshot | null> {
 export function useAppStatus(): ShallowRef<AppStatus | null> {
   void subscribe();
   return appStatus;
+}
+
+/** 订阅来自全局战术快捷键的悬浮窗动作（unit-lookup / map-brief / radar-pacer）。 */
+export function onOverlayAction(handler: (action: OverlayAction) => void): Promise<() => void> {
+  return listen<OverlayAction>(OVERLAY_ACTION_EVENT, (event) => handler(event.payload));
 }
 
 export interface SourceCheck {
@@ -181,6 +249,18 @@ export const commands = {
   fetchReport: (id: number) => invoke<void>("fetch_report", { id }),
   /** 省略文件时导入当前目录里的全部游戏日志。 */
   importHistory: (files?: string[]) => invoke<ImportSummary>("import_history", { files }),
+  /** 1.3.0 兵种目录速查（按 ID 或名称关键字）。 */
+  searchUnitSpecs: (query: string, limit = 24) => invoke<UnitSpec[]>("search_unit_specs", { query, limit }),
+  getUnitSpec: (id: number) => invoke<UnitSpec | null>("get_unit_spec", { id }),
+  /** 计算两单位在无遮挡通视线下的双向发现距离（UI 米）。 */
+  computeMutualSpotting: (query: SpottingQuery) => invoke<SpottingResult | null>("compute_mutual_spotting", { query }),
+  /** 读取己方本地 7 类完整卡组、1.3.0 空军与版本门控地面/直升机冷却及雷达暴露清单。 */
+  getOwnDeckBrief: (deckName: string | null = null) => invoke<OwnDeckBrief>("get_own_deck_brief", { deckName }),
+  /** 基于敌方专精列表与己方卡组生成赛前威胁画像与反制缺口。 */
+  getThreatBrief: (enemySpecIds: number[], deckName: string | null = null) =>
+    invoke<ThreatBrief>("get_threat_brief", { enemySpecIds, deckName }),
+  /** 获取排位 45 分钟三阶段预设提醒模板。 */
+  getRankedReminderPresets: () => invoke<ReminderPreset[]>("get_ranked_reminder_presets"),
 };
 
 /** 把命令的失败原因转成一句话。 */

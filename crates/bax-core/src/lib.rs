@@ -18,6 +18,6 @@ pub use lifecycle::{
     BattleClock, ClockSource, Connection, EarlyPlayer, MatchState, Phase, Timeline, Tracker,
     TrackerConfig, Update,
 };
-pub use reminder::{ReminderOutcome, ReminderRule};
+pub use reminder::{ReminderOutcome, ReminderPreset, ReminderRule};
 pub use roster::{ReplayMatch, RosterEntry, Team};
 pub use time::Timestamp;

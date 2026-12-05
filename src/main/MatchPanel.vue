@@ -24,6 +24,11 @@ import LogDirectory from "./LogDirectory.vue";
 import PlayerRatingBadge from "../shared/PlayerRatingBadge.vue";
 import { usePlayerRatings } from "../shared/usePlayerRatings";
 import { shown } from "../shared/player-display";
+import ThreatDeckCard from "../shared/ThreatDeckCard.vue";
+import MapBriefCard from "../shared/MapBriefCard.vue";
+import UnitLookupPanel from "../shared/UnitLookupPanel.vue";
+
+const tacticalTab = ref<"threat" | "map" | "lookup">("threat");
 
 const snapshot = useSnapshot();
 const now = useNow(1000);
@@ -178,10 +183,28 @@ async function refresh() {
     </template>
     <LogDirectory />
   </section>
+
+  <section class="card tactical-card">
+    <div class="row head tactical-head">
+      <h2>战术速查工作台</h2>
+      <div class="tactical-tabs" role="tablist">
+        <button type="button" role="tab" :aria-selected="tacticalTab === 'threat'" :class="{ primary: tacticalTab === 'threat' }" @click="tacticalTab = 'threat'">专精威胁与卡组</button>
+        <button type="button" role="tab" :aria-selected="tacticalTab === 'map'" :class="{ primary: tacticalTab === 'map' }" @click="tacticalTab = 'map'">22 图点位与高程</button>
+        <button type="button" role="tab" :aria-selected="tacticalTab === 'lookup'" :class="{ primary: tacticalTab === 'lookup' }" @click="tacticalTab = 'lookup'">1.3.0 光学互见</button>
+      </div>
+      <span class="hint">悬浮窗快捷键：Ctrl+Alt+U 查兵 · Ctrl+Alt+M 地图 · Ctrl+Alt+R 防 SEAD 节拍</span>
+    </div>
+    <ThreatDeckCard v-if="tacticalTab === 'threat'" :match="current" />
+    <MapBriefCard v-else-if="tacticalTab === 'map'" :map-name="current?.map ?? null" />
+    <UnitLookupPanel v-else />
+  </section>
 </template>
 
 <style scoped>
 .player-search { margin-bottom: 12px; }
+.tactical-card { margin-top: calc(14px * var(--bax-density)); display: grid; gap: 10px; }
+.tactical-head { flex-wrap: wrap; gap: 8px 12px; }
+.tactical-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .head h2 {
   margin: 0;
 }

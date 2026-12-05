@@ -112,7 +112,7 @@ pub fn watch(dir: &Path) -> io::Result<()> {
             handled = handle_launch(running, handled, || {
                 Command::new(&app)
                     .arg(GAME_STARTED)
-                    .env("BAX_DATA_DIR", &registration.dir)
+                    .env("BAAA_DATA_DIR", &registration.dir)
                     .creation_flags(CREATE_NO_WINDOW)
                     .spawn()
                     .is_ok()

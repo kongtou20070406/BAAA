@@ -152,6 +152,12 @@ pub fn run() {
             commands::get_air_status,
             commands::dismiss_enemy_air_timer,
             commands::get_overlay_cover,
+            commands::search_unit_specs,
+            commands::get_unit_spec,
+            commands::compute_mutual_spotting,
+            commands::get_own_deck_brief,
+            commands::get_threat_brief,
+            commands::get_ranked_reminder_presets,
         ])
         .setup(move |app| {
             let data_dir = data_dir.ok_or("无法确定数据目录")?;

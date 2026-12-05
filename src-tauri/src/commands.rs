@@ -5,11 +5,15 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use bax_core::{MatchId, PlayerId, ReminderRule};
+use bax_core::{MatchId, PlayerId, ReminderPreset, ReminderRule};
+use bax_engine::cooldowns::{self, DeckCooldownEstimate};
 use bax_engine::diag::{self, ExportOptions};
+use bax_engine::threat_brief::{self, ThreatBrief};
+use bax_engine::unit_catalog::{self, SpottingQuery, SpottingResult, UnitSpec};
 use bax_engine::{
     CommandError, HistoryRow, ImportSummary, MatchReportView, PlayerDetail, PlayerHit, Snapshot,
 };
+use serde::Serialize;
 use tauri::{AppHandle, State, Window};
 
 use crate::app::{AppState, AppStatus, reveal_in_explorer, show_main_window};
@@ -743,4 +747,218 @@ pub async fn export_diag(state: State<'_, AppState>) -> Result<String, String> {
         tracing::warn!(error = %err, "无法在资源管理器里显示诊断包");
     }
     Ok(exported.path.display().to_string())
+}
+
+// ---------------------------------------------------------------- 局内战术辅助（100% EAC 安全只读接口）
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnDeckCardView {
+    pub category: crate::air::deck::DeckCategory,
+    pub unit_id: u32,
+    pub name: String,
+    pub count: u32,
+    pub cost: i64,
+    pub optics_ground: f64,
+    pub optics_low_alt: f64,
+    pub optics_high_alt: f64,
+    pub stealth: f64,
+    pub radar_low_alt: f64,
+    pub radar_high_alt: f64,
+    pub is_air_defense_radar: bool,
+    pub air_loadout: Option<crate::air::model::Loadout>,
+    pub ground_cooldown: Option<DeckCooldownEstimate>,
+    pub transport_id: Option<u32>,
+    pub transport_name: Option<String>,
+    pub transport_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnDeckBrief {
+    pub deck_name: Option<String>,
+    pub available_decks: Vec<String>,
+    pub spec1: Option<u32>,
+    pub spec2: Option<u32>,
+    pub live_game_version: Option<String>,
+    pub air_catalog_version: String,
+    pub ground_cooldown_catalog_version: String,
+    pub cards: Vec<OwnDeckCardView>,
+    pub radar_card_count: u32,
+    pub total_cards: u32,
+}
+
+fn resolve_deck_name(snapshot: &Snapshot, requested: Option<String>) -> Option<String> {
+    requested
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            snapshot
+                .current
+                .as_ref()
+                .and_then(|m| m.deck.clone())
+                .filter(|s| !s.trim().is_empty())
+        })
+}
+
+fn load_full_deck(
+    snapshot: &Snapshot,
+    requested: Option<String>,
+) -> (
+    Option<String>,
+    Vec<String>,
+    Option<crate::air::deck::FullDeck>,
+) {
+    let Some(dir) = crate::air::deck::decks_dir() else {
+        return (None, Vec::new(), None);
+    };
+    let available = crate::air::deck::list_decks(&dir);
+    let chosen = resolve_deck_name(snapshot, requested).or_else(|| available.first().cloned());
+    let deck = chosen
+        .as_deref()
+        .and_then(|name| crate::air::deck::read_full_deck(&dir, name));
+    (chosen, available, deck)
+}
+
+#[tauri::command]
+pub fn search_unit_specs(query: String, limit: Option<usize>) -> Vec<UnitSpec> {
+    unit_catalog::search_units(&query, limit.unwrap_or(24).clamp(1, 60))
+        .into_iter()
+        .cloned()
+        .collect()
+}
+
+#[tauri::command]
+pub fn get_unit_spec(id: u32) -> Option<UnitSpec> {
+    unit_catalog::unit_spec(id).cloned()
+}
+
+#[tauri::command]
+pub fn compute_mutual_spotting(query: SpottingQuery) -> Option<SpottingResult> {
+    unit_catalog::compute_mutual_spotting(&query)
+}
+
+#[tauri::command]
+pub fn get_own_deck_brief(state: State<'_, AppState>, deck_name: Option<String>) -> OwnDeckBrief {
+    let snapshot = state.engine.snapshot();
+    let live_game_version = snapshot.game_version.clone();
+    let (chosen, available_decks, full_deck) = load_full_deck(&snapshot, deck_name);
+    let air_catalog_version = crate::air::model::game_version().to_owned();
+    let ground_cooldown_catalog_version = bax_core::loadout::VERSION.to_owned();
+
+    let Some(deck) = full_deck else {
+        return OwnDeckBrief {
+            deck_name: chosen,
+            available_decks,
+            spec1: None,
+            spec2: None,
+            live_game_version,
+            air_catalog_version,
+            ground_cooldown_catalog_version,
+            cards: Vec::new(),
+            radar_card_count: 0,
+            total_cards: 0,
+        };
+    };
+
+    let cat = unit_catalog::catalog();
+    let mut cards = Vec::with_capacity(deck.cards.len());
+    let mut radar_card_count = 0u32;
+
+    for card in deck.cards {
+        let Ok(uid) = u32::try_from(card.unit_id) else {
+            continue;
+        };
+        let spec = cat.get(uid);
+        let is_aircraft = card.category == crate::air::deck::DeckCategory::Aircrafts;
+        let air_loadout = is_aircraft
+            .then(|| crate::air::model::loadout(card.unit_id, &card.option_ids))
+            .flatten();
+        let ground_cooldown = (!is_aircraft).then(|| {
+            cooldowns::ground_or_heli_death_cooldown(
+                card.unit_id,
+                &card.option_ids,
+                live_game_version.as_deref(),
+            )
+        });
+        let cost = air_loadout
+            .as_ref()
+            .map(|l| l.cost)
+            .or_else(|| ground_cooldown.as_ref().and_then(|g| g.catalog_points))
+            .unwrap_or_else(|| spec.map_or(0, |s| s.cost.round() as i64));
+        let is_radar = spec.is_some_and(|s| s.is_air_defense_radar);
+        if is_radar {
+            radar_card_count += 1;
+        }
+        let transport_id = card.transport_id.and_then(|id| u32::try_from(id).ok());
+        let transport_name = transport_id.map(|tid| {
+            cat.get(tid)
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| format!("#{tid}"))
+        });
+        cards.push(OwnDeckCardView {
+            category: card.category,
+            unit_id: uid,
+            name: air_loadout
+                .as_ref()
+                .map(|l| l.name.clone())
+                .or_else(|| spec.map(|s| s.name.clone()))
+                .unwrap_or_else(|| format!("#{uid}")),
+            count: card.count,
+            cost,
+            optics_ground: spec.map_or(0.0, |s| s.optics_ground),
+            optics_low_alt: spec.map_or(0.0, |s| s.optics_low_alt),
+            optics_high_alt: spec.map_or(0.0, |s| s.optics_high_alt),
+            stealth: spec.map_or(1.0, |s| s.stealth),
+            radar_low_alt: spec.map_or(0.0, |s| s.radar_low_alt),
+            radar_high_alt: spec.map_or(0.0, |s| s.radar_high_alt),
+            is_air_defense_radar: is_radar,
+            air_loadout,
+            ground_cooldown,
+            transport_id,
+            transport_name,
+            transport_count: card.transport_count,
+        });
+    }
+
+    let total_cards = cards.len() as u32;
+    OwnDeckBrief {
+        deck_name: chosen.or_else(|| (!deck.name.is_empty()).then_some(deck.name)),
+        available_decks,
+        spec1: deck.spec1,
+        spec2: deck.spec2,
+        live_game_version,
+        air_catalog_version,
+        ground_cooldown_catalog_version,
+        cards,
+        radar_card_count,
+        total_cards,
+    }
+}
+
+#[tauri::command]
+pub fn get_threat_brief(
+    state: State<'_, AppState>,
+    enemy_spec_ids: Vec<u32>,
+    deck_name: Option<String>,
+) -> ThreatBrief {
+    let snapshot = state.engine.snapshot();
+    let (_, _, full_deck) = load_full_deck(&snapshot, deck_name);
+    let mut own_unit_ids = Vec::new();
+    if let Some(deck) = full_deck {
+        for card in deck.cards {
+            if let Ok(uid) = u32::try_from(card.unit_id) {
+                own_unit_ids.push(uid);
+            }
+            if let Some(tid) = card.transport_id.and_then(|id| u32::try_from(id).ok()) {
+                own_unit_ids.push(tid);
+            }
+        }
+    }
+    threat_brief::build_threat_brief(&enemy_spec_ids, &own_unit_ids)
+}
+
+#[tauri::command]
+pub fn get_ranked_reminder_presets() -> Vec<ReminderPreset> {
+    bax_core::reminder::ranked_phase_presets()
 }

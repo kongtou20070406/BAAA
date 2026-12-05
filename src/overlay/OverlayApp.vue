@@ -13,7 +13,21 @@ import type { NameStatus } from "../shared/bindings/NameStatus";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { computed, nextTick, onBeforeUpdate, onMounted, onUnmounted, onUpdated, provide, ref, watch } from "vue";
 
-import { commands, errorText, useAppStatus, useSnapshot, type HudCover } from "../shared/engine";
+import { commands, errorText, onOverlayAction, useAppStatus, useSnapshot, type HudCover } from "../shared/engine";
+import UnitLookupPanel from "../shared/UnitLookupPanel.vue";
+import MapBriefCard from "../shared/MapBriefCard.vue";
+import ThreatDeckCard from "../shared/ThreatDeckCard.vue";
+import {
+  createManualTimer,
+  createRadarPacer,
+  evaluateRadarPacer,
+  isManualTimerDone,
+  manualTimerRemainingSecs,
+  pruneExpiredTimers,
+  TACTICAL_TIMER_PRESETS,
+  toggleRadarPacer,
+  type ManualCooldownTimer,
+} from "../shared/tactical-timers";
 import { fetchText, mmss, overlayEncounters, percent, phaseNames, rating } from "../shared/format";
 import { saveSetting, useSetting } from "../shared/settings";
 import { useSkin } from "../shared/skin";
@@ -283,6 +297,38 @@ watch([hudCover, hudZoom], async () => { await nextTick(); relayout(); });
 const airStatus = useAir();
 const air = computed(() => appearance.value.airPredictionEnabled ? airStatus.value : null);
 const airBox = ref<HTMLElement | null>(null);
+const tacticalBox = ref<HTMLElement | null>(null);
+const drawerBox = ref<HTMLElement | null>(null);
+
+// 局内战术辅助抽屉 + 被动防 SEAD 雷达节拍器 + 手动快捷冷却芯片（100% EAC 安全）
+type TacticalDrawer = "unit-lookup" | "map-brief" | "threat-deck";
+const activeDrawer = ref<TacticalDrawer | null>(null);
+const radarPacer = ref(createRadarPacer());
+const manualTimers = ref<ManualCooldownTimer[]>([]);
+const radarPacerView = computed(() => evaluateRadarPacer(radarPacer.value, now.value));
+
+function toggleDrawer(which: TacticalDrawer) {
+  activeDrawer.value = activeDrawer.value === which ? null : which;
+}
+function handleRadarPacerToggle() {
+  radarPacer.value = toggleRadarPacer(radarPacer.value, Date.now());
+}
+function addQuickTimer(label: string, durationSecs: number) {
+  manualTimers.value = [...manualTimers.value, createManualTimer(label, durationSecs, Date.now())];
+}
+function dismissManualTimer(id: string) {
+  manualTimers.value = manualTimers.value.filter(t => t.id !== id);
+}
+
+watch(now, (ts) => {
+  if (!manualTimers.value.length) return;
+  const kept = pruneExpiredTimers(manualTimers.value, ts, 10);
+  if (kept.length !== manualTimers.value.length) manualTimers.value = kept;
+});
+watch([activeDrawer, () => radarPacer.value.active, () => manualTimers.value.length], async () => {
+  await nextTick();
+  relayout();
+});
 const airShown = computed(() => {
   const m = current.value;
   return !!air.value && !!m && m.connection === "connected" && (m.phase === "deployment" || m.phase === "inBattle");
@@ -433,6 +479,13 @@ function reportHotspot() {
     pushEl(panel.value?.querySelector(".cover-air"));
     pushEl(panel.value?.querySelector(".cover-expand"));
   }
+  tacticalBox.value?.querySelectorAll("button").forEach(el => pushEl(el));
+  if (radarPacer.value.active) {
+    pushEl(panel.value?.querySelector(".radar-pacer-banner"));
+  }
+  if (activeDrawer.value) {
+    pushEl(drawerBox.value);
+  }
   const key = JSON.stringify([hotspot, extra]);
   if (key === lastHotspot) return;
   lastHotspot = key;
@@ -524,6 +577,7 @@ function relayout() {
 
 let unlistenHover: (() => void) | null = null;
 let unlistenCover: (() => void) | null = null;
+let unlistenAction: (() => void) | null = null;
 
 onMounted(async () => {
   mounted = true;
@@ -539,6 +593,11 @@ onMounted(async () => {
   unlistenCover = await win.listen<HudCover>("bax://overlay-cover", (event) => {
     cover.value = event.payload;
   });
+  unlistenAction = await onOverlayAction((action) => {
+    if (action === "unit-lookup") toggleDrawer("unit-lookup");
+    else if (action === "map-brief") toggleDrawer("map-brief");
+    else if (action === "radar-pacer") handleRadarPacerToggle();
+  });
   commands.getOverlayCover().then((initial) => {
     cover.value = initial;
   }).catch(() => {});
@@ -550,6 +609,7 @@ onUnmounted(() => {
   window.removeEventListener("resize", onWindowResize);
   unlistenHover?.();
   unlistenCover?.();
+  unlistenAction?.();
 });
 watch(appearance, () => requestAnimationFrame(relayout));
 </script>
@@ -763,6 +823,56 @@ watch(appearance, () => requestAnimationFrame(relayout));
     <div v-if="!hudCover" ref="airBox" class="reveal air-reveal" :class="{ visible: airShown }" :aria-hidden="!airShown" :inert="!airShown"><div class="reveal-content">
       <AirPanel v-if="air" :air="air" :minimized="appearance.airMinimized" @toggle="toggleAir" @dismiss="dismissEnemyAir" />
     </div></div>
+
+    <div ref="tacticalBox" class="tactical-strip">
+      <button type="button" class="tac-chip" :class="{ active: activeDrawer === 'unit-lookup' }" title="1.3.0 兵种光学/互见速查（Ctrl+Alt+U）" @click="toggleDrawer('unit-lookup')">查兵</button>
+      <button type="button" class="tac-chip" :class="{ active: activeDrawer === 'map-brief' }" title="地图点位与边缘 ETA 速查（Ctrl+Alt+M）" @click="toggleDrawer('map-brief')">地图</button>
+      <button type="button" class="tac-chip" :class="{ active: activeDrawer === 'threat-deck' }" title="敌方专精威胁与己方全 7 类卡组冷却" @click="toggleDrawer('threat-deck')">威胁/卡组</button>
+      <button type="button" class="tac-chip" :class="{ active: radarPacer.active, warn: radarPacerView.stage === 'warn', urgent: radarPacerView.stage === 'urgent' }" title="被动防 SEAD 雷达节拍器（Ctrl+Alt+R，仅视觉脉冲，零按键注入）" @click="handleRadarPacerToggle">
+        {{ radarPacer.active ? `雷达 ${radarPacerView.elapsedSecs}s` : '雷达节拍' }}
+      </button>
+      <button
+        v-for="preset in TACTICAL_TIMER_PRESETS.slice(0, 2)"
+        :key="preset.key"
+        type="button"
+        class="tac-chip subtle"
+        :title="`启动手动战术倒计时：${preset.label}（${preset.durationSecs}秒）`"
+        @click="addQuickTimer(preset.label, preset.durationSecs)"
+      >+{{ preset.shortLabel }}</button>
+      <button
+        v-for="t in manualTimers"
+        :key="t.id"
+        type="button"
+        class="tac-chip timer-live num"
+        :class="{ done: isManualTimerDone(t, now) }"
+        title="点击清除该手动倒计时"
+        @click="dismissManualTimer(t.id)"
+      >{{ t.label }} {{ isManualTimerDone(t, now) ? '已到' : `${manualTimerRemainingSecs(t, now)}s` }} ×</button>
+    </div>
+
+    <div
+      v-if="radarPacer.active"
+      class="radar-pacer-banner"
+      :class="radarPacerView.stage"
+      role="status"
+      title="点击关闭防 SEAD 雷达节拍器（快捷键 Ctrl+Alt+R）"
+      @click="handleRadarPacerToggle"
+    >
+      <span class="pacer-dot" />
+      <span class="pacer-msg num">{{ radarPacerView.message }}</span>
+    </div>
+
+    <div v-if="activeDrawer" ref="drawerBox" class="tactical-drawer">
+      <div class="drawer-head">
+        <strong>
+          {{ activeDrawer === 'unit-lookup' ? '兵种光学 / 互见速查 (Ctrl+Alt+U)' : activeDrawer === 'map-brief' ? '地图战术速查 (Ctrl+Alt+M)' : '敌方专精威胁 & 己方卡组' }}
+        </strong>
+        <button type="button" class="drawer-close" title="关闭战术抽屉" @click="activeDrawer = null">×</button>
+      </div>
+      <UnitLookupPanel v-if="activeDrawer === 'unit-lookup'" compact />
+      <MapBriefCard v-else-if="activeDrawer === 'map-brief'" :map-name="displayMap" compact />
+      <ThreatDeckCard v-else-if="activeDrawer === 'threat-deck'" :match="current" compact />
+    </div>
 
     <div v-if="failure || reportFailure" class="failure">{{ failure || reportFailure }}</div>
   </div>
@@ -1378,4 +1488,86 @@ header {
   font-size: 11px;
   color: var(--bax-bad);
 }
+
+.tactical-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--bax-border) 70%, transparent);
+}
+.tac-chip {
+  padding: 2px 6px;
+  border: 1px solid var(--bax-border);
+  border-radius: var(--bax-radius-xs);
+  background: color-mix(in srgb, var(--bax-surface-2) 85%, transparent);
+  color: var(--bax-soft);
+  font-size: 10px;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tac-chip:hover { color: var(--bax-fg); border-color: var(--bax-accent); }
+.tac-chip.subtle { opacity: 0.85; }
+.tac-chip.active { border-color: var(--bax-accent); color: var(--bax-fg); font-weight: 600; background: color-mix(in srgb, var(--bax-accent) 20%, transparent); }
+.tac-chip.warn { border-color: var(--bax-warn); color: var(--bax-warn); background: color-mix(in srgb, var(--bax-warn) 18%, transparent); }
+.tac-chip.urgent { border-color: var(--bax-bad); color: var(--bax-bad); background: color-mix(in srgb, var(--bax-bad) 24%, transparent); font-weight: 700; }
+.tac-chip.timer-live { border-color: var(--bax-friend); color: var(--bax-fg); }
+.tac-chip.timer-live.done { border-color: var(--bax-good); color: var(--bax-good); font-weight: 700; }
+
+.radar-pacer-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: var(--bax-radius-xs);
+  border: 1px solid var(--bax-border);
+  background: var(--bax-surface-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+.radar-pacer-banner.safe { border-color: var(--bax-good); color: var(--bax-good); }
+.radar-pacer-banner.warn { border-color: var(--bax-warn); color: var(--bax-warn); background: color-mix(in srgb, var(--bax-warn) 16%, transparent); }
+.radar-pacer-banner.urgent {
+  border-color: var(--bax-bad);
+  color: var(--bax-bad);
+  background: color-mix(in srgb, var(--bax-bad) 22%, transparent);
+  font-weight: 700;
+  animation: radar-pulse 1s ease-in-out infinite;
+}
+.pacer-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+@keyframes radar-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+.tactical-drawer {
+  margin-top: 6px;
+  padding: 7px;
+  border: 1px solid var(--bax-border);
+  border-radius: var(--bax-radius-xs);
+  background: color-mix(in srgb, var(--bax-surface) 95%, transparent);
+  display: grid;
+  gap: 6px;
+}
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--bax-fg);
+}
+.drawer-close {
+  padding: 0 6px;
+  border: 1px solid var(--bax-border);
+  border-radius: var(--bax-radius-xs);
+  background: var(--bax-surface-2);
+  color: var(--bax-soft);
+  cursor: pointer;
+}
+.drawer-close:hover { color: var(--bax-fg); border-color: var(--bax-accent); }
 </style>

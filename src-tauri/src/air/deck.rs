@@ -1,4 +1,4 @@
-//! 读玩家自己的卡组文件，取出里面的固定翼战机卡。
+//! 读玩家自己的卡组文件，支持全 7 类卡片及固定翼战机卡查询。
 //!
 //! 卡组文件在游戏的存档目录里（`…\LocalLow\SteelBalalaikaStudio\BrokenArrow\Decks\<卡组名>.dek`），
 //! 格式与游戏的单位数据表相同：8 字节标记、16 字节初始向量、AES-256-CBC 加密的 JSON。
@@ -6,16 +6,65 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 const MARKER: &[u8; 8] = b"fhk3s0g3";
 /// 游戏用于本地数据文件的固定密钥（BA-Units 公开的同一把）。
 const KEY: &[u8; 32] = b"09234237536700238099172758697347";
 
-/// 卡组里的一张战机卡。
+/// 卡组里的一张战机卡（供空军追踪模块使用）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
     pub unit_id: i64,
     pub option_ids: Vec<i64>,
     pub count: u32,
+}
+
+/// Broken Arrow `.dek` 文件 `set2` 下的 7 个真实分类键。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DeckCategory {
+    Recon,
+    Infantry,
+    GroundCombatVehicles,
+    Support,
+    Logistic,
+    Helicopters,
+    Aircrafts,
+}
+
+impl DeckCategory {
+    pub const ALL: &[(DeckCategory, &str)] = &[
+        (DeckCategory::Recon, "Recon"),
+        (DeckCategory::Infantry, "Infantry"),
+        (DeckCategory::GroundCombatVehicles, "GroundCombatVehicles"),
+        (DeckCategory::Support, "Support"),
+        (DeckCategory::Logistic, "Logistic"),
+        (DeckCategory::Helicopters, "Helicopters"),
+        (DeckCategory::Aircrafts, "Aircrafts"),
+    ];
+}
+
+/// 卡组中任意分类下的一张单位卡（包含步兵/侦察附带的载具槽）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeckCard {
+    pub category: DeckCategory,
+    pub unit_id: i64,
+    pub option_ids: Vec<i64>,
+    pub count: u32,
+    pub transport_id: Option<i64>,
+    pub transport_options: Vec<i64>,
+    pub transport_count: u32,
+}
+
+/// 解析后的完整 7 类卡组。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FullDeck {
+    pub name: String,
+    pub country: Option<u32>,
+    pub spec1: Option<u32>,
+    pub spec2: Option<u32>,
+    pub cards: Vec<DeckCard>,
 }
 
 /// 卡组目录。取不到用户目录时返回 `None`。
@@ -31,14 +80,133 @@ pub fn decks_dir() -> Option<PathBuf> {
     )
 }
 
+fn is_safe_deck_name(deck_name: &str) -> bool {
+    !deck_name.is_empty() && !deck_name.contains(['/', '\\', ':']) && !deck_name.contains("..")
+}
+
+/// 列出本地卡组目录下全部 `.dek` 文件名（不含后缀），按字典序排列。
+pub fn list_decks(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("dek") {
+                return None;
+            }
+            let stem = path.file_stem()?.to_str()?.to_owned();
+            is_safe_deck_name(&stem).then_some(stem)
+        })
+        .collect();
+    names.sort();
+    names
+}
+
 /// 读一套卡组的战机卡。文件不存在、解不开或结构不认识时返回 `None`。
 pub fn read_aircraft(dir: &Path, deck_name: &str) -> Option<Vec<Card>> {
     // 卡组名来自日志，只当作文件名用：带路径分隔符的名字不可能是卡组文件。
-    if deck_name.is_empty() || deck_name.contains(['/', '\\', ':']) || deck_name.contains("..") {
+    if !is_safe_deck_name(deck_name) {
         return None;
     }
     let bytes = std::fs::read(dir.join(format!("{deck_name}.dek"))).ok()?;
     aircraft(&decrypt(&bytes)?)
+}
+
+/// 读一套卡组的全部 7 类卡片。文件不存在、解不开或结构不认识时返回 `None`。
+pub fn read_full_deck(dir: &Path, deck_name: &str) -> Option<FullDeck> {
+    if !is_safe_deck_name(deck_name) {
+        return None;
+    }
+    let bytes = std::fs::read(dir.join(format!("{deck_name}.dek"))).ok()?;
+    parse_full_deck(&decrypt(&bytes)?)
+}
+
+fn parse_mod_list(slot: &serde_json::Value, key: &str) -> Vec<i64> {
+    slot.get(key)
+        .and_then(|m| m.as_array())
+        .map(|mods| {
+            mods.iter()
+                .filter_map(|m| m.get("optId")?.as_i64())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 从解密后的卡组 JSON 解析完整 7 类卡组。
+pub fn parse_full_deck(json: &[u8]) -> Option<FullDeck> {
+    let deck: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let set2 = deck.get("set2")?.as_object()?;
+    let name = deck
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
+    let country = deck
+        .get("country")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as u32);
+    let spec1 = deck.get("spec1").and_then(|v| v.as_u64()).map(|v| v as u32);
+    let spec2 = deck.get("spec2").and_then(|v| v.as_u64()).map(|v| v as u32);
+
+    let mut cards = Vec::new();
+    let mut found_any_category = false;
+    for &(category, key) in DeckCategory::ALL {
+        let Some(slots) = set2.get(key).and_then(|v| v.as_array()) else {
+            continue;
+        };
+        found_any_category = true;
+        for slot in slots {
+            let Some(unit_id) = slot.get("unitId").and_then(|v| v.as_i64()) else {
+                continue;
+            };
+            if unit_id <= 0 {
+                continue;
+            }
+            let option_ids = parse_mod_list(slot, "modList");
+            let count = slot
+                .get("count")
+                .and_then(|c| c.as_u64())
+                .unwrap_or(1)
+                .clamp(1, 99) as u32;
+            let transport_id = slot
+                .get("tranId")
+                .and_then(|v| v.as_i64())
+                .filter(|&id| id > 0);
+            let transport_options = if transport_id.is_some() {
+                parse_mod_list(slot, "modListTr")
+            } else {
+                Vec::new()
+            };
+            let transport_count = if transport_id.is_some() {
+                slot.get("tranCount")
+                    .and_then(|c| c.as_u64())
+                    .unwrap_or(1)
+                    .clamp(1, 99) as u32
+            } else {
+                0
+            };
+            cards.push(DeckCard {
+                category,
+                unit_id,
+                option_ids,
+                count,
+                transport_id,
+                transport_options,
+                transport_count,
+            });
+        }
+    }
+    if !found_any_category {
+        return None;
+    }
+    Some(FullDeck {
+        name,
+        country,
+        spec1,
+        spec2,
+        cards,
+    })
 }
 
 /// 从解密后的卡组 JSON 里取战机卡。
@@ -50,15 +218,7 @@ pub fn aircraft(json: &[u8]) -> Option<Vec<Card>> {
             .iter()
             .filter_map(|slot| {
                 let unit_id = slot.get("unitId")?.as_i64()?;
-                let option_ids = slot
-                    .get("modList")
-                    .and_then(|m| m.as_array())
-                    .map(|mods| {
-                        mods.iter()
-                            .filter_map(|m| m.get("optId")?.as_i64())
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let option_ids = parse_mod_list(slot, "modList");
                 let count = slot
                     .get("count")
                     .and_then(|c| c.as_u64())
@@ -275,6 +435,45 @@ mod tests {
         let dir = std::env::temp_dir();
         for name in ["", "..\\secret", "a/b", "C:evil", "x..y"] {
             assert_eq!(read_aircraft(&dir, name), None, "{name}");
+            assert_eq!(read_full_deck(&dir, name), None, "{name}");
         }
+    }
+
+    #[test]
+    fn parses_all_seven_categories_and_attached_transports() {
+        let sample_json = decrypt(SAMPLE).expect("解密示例卡组");
+        let parsed = parse_full_deck(&sample_json).expect("解析示例卡组");
+        assert!(
+            parsed
+                .cards
+                .iter()
+                .any(|c| c.category == DeckCategory::Aircrafts && c.unit_id == 315)
+        );
+
+        let synthetic = br#"{
+            "name": "Test Deck",
+            "country": 1,
+            "spec1": 8,
+            "spec2": 12,
+            "set2": {
+                "Recon": [{"unitId": 68, "count": 2, "modList": [], "tranId": 1, "tranCount": 2, "modListTr": []}],
+                "Infantry": [{"unitId": 57, "count": 4, "modList": []}],
+                "GroundCombatVehicles": [{"unitId": 13, "count": 2, "modList": []}],
+                "Support": [{"unitId": 156, "count": 1, "modList": []}, {"unitId": 12, "count": 2, "modList": []}],
+                "Logistic": [{"unitId": 95, "count": 3, "modList": []}],
+                "Helicopters": [{"unitId": 46, "count": 2, "modList": []}],
+                "Aircrafts": [{"unitId": 169, "count": 1, "modList": [{"optId": 1129}]}]
+            }
+        }"#;
+        let full = parse_full_deck(synthetic).expect("解析全 7 类卡组");
+        assert_eq!(full.name, "Test Deck");
+        assert_eq!(full.spec1, Some(8));
+        assert_eq!(full.spec2, Some(12));
+        assert_eq!(full.cards.len(), 8);
+        assert_eq!(full.cards[0].category, DeckCategory::Recon);
+        assert_eq!(full.cards[0].transport_id, Some(1));
+        assert_eq!(full.cards[0].transport_count, 2);
+        assert_eq!(full.cards[7].category, DeckCategory::Aircrafts);
+        assert_eq!(full.cards[7].option_ids, vec![1129]);
     }
 }

@@ -163,11 +163,17 @@ function resetAppearance() {
 
 const toggleOverlayKey = ref("");
 const toggleLockKey = ref("");
+const toggleUnitLookupKey = ref("");
+const toggleMapBriefKey = ref("");
+const triggerRadarPacerKey = ref("");
 watch(
   hotkeys,
   (value) => {
     toggleOverlayKey.value = value.toggleOverlay;
     toggleLockKey.value = value.toggleLock;
+    toggleUnitLookupKey.value = value.toggleUnitLookup;
+    toggleMapBriefKey.value = value.toggleMapBrief;
+    triggerRadarPacerKey.value = value.triggerRadarPacer;
   },
   { immediate: true },
 );
@@ -177,6 +183,9 @@ const saveHotkeys = () =>
     saveSetting(hotkeys.value, "ui.hotkeys", {
       toggleOverlay: toggleOverlayKey.value.trim(),
       toggleLock: toggleLockKey.value.trim(),
+      toggleUnitLookup: toggleUnitLookupKey.value.trim(),
+      toggleMapBrief: toggleMapBriefKey.value.trim(),
+      triggerRadarPacer: triggerRadarPacerKey.value.trim(),
     }),
   );
 
@@ -449,6 +458,12 @@ async function exportDiag() {
       <input v-model="toggleOverlayKey" type="text" />
       <label>锁定 / 解锁悬浮窗</label>
       <input v-model="toggleLockKey" type="text" />
+      <label>兵种光学 / 互见速查</label>
+      <input v-model="toggleUnitLookupKey" type="text" />
+      <label>地图点位与地形速查</label>
+      <input v-model="toggleMapBriefKey" type="text" />
+      <label>防空雷达反辐射节拍器</label>
+      <input v-model="triggerRadarPacerKey" type="text" />
     </div>
     <div class="row actions">
       <button class="primary" @click="saveHotkeys">保存快捷键</button>

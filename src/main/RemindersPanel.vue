@@ -17,6 +17,7 @@ interface Draft {
 const drafts = ref<Draft[]>([]);
 const dirty = ref(false);
 const saving = ref(false);
+const loadingPresets = ref(false);
 let revision = 0;
 const message = ref<{ ok: boolean; text: string } | null>(null);
 
@@ -57,6 +58,45 @@ async function add() {
     edit();
   } catch (error) {
     message.value = { ok: false, text: errorText(error) };
+  }
+}
+
+async function loadRankedPresets() {
+  if (loadingPresets.value) return;
+  loadingPresets.value = true;
+  message.value = null;
+  try {
+    const presets = await commands.getRankedReminderPresets();
+    const existingSecs = new Set(
+      drafts.value
+        .map(d => parseMmss(d.time))
+        .filter((ms): ms is number => ms != null && ms >= 0)
+        .map(ms => Math.round(ms / 1000)),
+    );
+    let added = 0;
+    for (const preset of presets) {
+      if (existingSecs.has(preset.atSecs)) continue;
+      const id = await commands.reserveReminderId();
+      drafts.value.push({
+        id,
+        time: mmss(preset.atSecs * 1000),
+        label: preset.label,
+        enabled: true,
+      });
+      existingSecs.add(preset.atSecs);
+      added++;
+    }
+    if (added > 0) {
+      drafts.value.sort((a, b) => (parseMmss(a.time) ?? 0) - (parseMmss(b.time) ?? 0));
+      edit();
+      message.value = { ok: true, text: `已载入 ${added} 条排位阶段预设，请点击“保存”生效` };
+    } else {
+      message.value = { ok: true, text: "排位三阶段预设时间点已全部存在" };
+    }
+  } catch (error) {
+    message.value = { ok: false, text: errorText(error) };
+  } finally {
+    loadingPresets.value = false;
   }
 }
 
@@ -153,6 +193,9 @@ async function calibrate() {
     </table>
     <div class="row actions">
       <button @click="add">添加提醒</button>
+      <button :disabled="loadingPresets || saving" @click="loadRankedPresets">
+        {{ loadingPresets ? "载入中…" : "载入排位三阶段预设" }}
+      </button>
       <button class="primary" :disabled="!dirty || saving" @click="save">{{ saving ? '保存中…' : '保存' }}</button>
       <button :disabled="!dirty || saving" @click="discard">放弃修改</button>
       <span v-if="dirty" class="hint">未保存</span>

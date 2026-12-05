@@ -8,7 +8,7 @@ import { computed } from "vue";
 
 import AnimatedNumber from "../shared/AnimatedNumber.vue";
 import type { BattleSide, BattleStatus } from "../shared/battle";
-import { clock, conquestNote, killNote, phaseLabel } from "../shared/battle-text";
+import { clock, conquestNote, killNote, phaseLabel, phasePosture, tradeBudgetNote } from "../shared/battle-text";
 
 const props = defineProps<{
   status: BattleStatus;
@@ -21,6 +21,8 @@ const drag = computed(() => (props.draggable ? "" : undefined));
 const ownNote = computed(() => conquestNote(props.status.own));
 const enemyNote = computed(() => conquestNote(props.status.enemy));
 const kNote = computed(() => killNote(props.status));
+const budgetNote = computed(() => tradeBudgetNote(props.status));
+const posture = computed(() => phasePosture(props.status));
 const ownStarsTotal = computed(() => props.status.own.conquestStarsAtEnd + props.status.own.killStars);
 const enemyStarsTotal = computed(() => props.status.enemy.conquestStarsAtEnd + props.status.enemy.killStars);
 
@@ -56,6 +58,7 @@ function phaseSegFill(idx: number): number {
           <span class="side-dot mine" />
           <span class="side-label mine">己方</span>
           <span v-if="status.staleSecs > 0" class="stale-pill" title="原版计分栏被单位卡片遮挡，按规则推算">推算</span>
+          <span v-if="posture" class="posture-pill" :class="posture.tone" title="阶段最后 120 秒星差姿态建议">{{ posture.label }}</span>
         </div>
         <div class="meta-center" :data-tauri-drag-region="drag">
           <span class="phase-tag">{{ phaseLabel(status.phase) }}</span>
@@ -114,7 +117,7 @@ function phaseSegFill(idx: number): number {
             </span>
           </div>
 
-          <div class="lead-pill" :data-tauri-drag-region="drag" title="本阶段双方击杀值之差，每领先 1000 得一颗击杀星">
+          <div class="lead-pill" :data-tauri-drag-region="drag" :title="budgetNote ? `本阶段双方击杀值之差，每领先 1000 得一颗击杀星\n${budgetNote}` : '本阶段双方击杀值之差，每领先 1000 得一颗击杀星'">
             <span class="lead-k">击杀差</span>
             <AnimatedNumber class="lead-v num" :class="{ gain: status.killLead > 0, loss: status.killLead < 0 }" :value="status.killLead" signed :enabled="animations" />
             <span v-if="kNote" class="lead-need num">{{ kNote }}</span>
@@ -169,11 +172,13 @@ function phaseSegFill(idx: number): number {
           <i v-for="i in status.enemy.zones" :key="'ez'+i" class="pip-enemy" />
         </span>
       </div>
+      <div v-if="budgetNote" class="budget-line num" :data-tauri-drag-region="drag">{{ budgetNote }}</div>
     </template>
 
     <template v-else>
       <div class="battle-head">
         <span class="phase">{{ phaseLabel(status.phase) }}</span>
+        <span v-if="posture" class="posture-pill" :class="posture.tone">{{ posture.label }}</span>
         <span v-if="status.staleSecs > 0" class="stale-note" title="游戏的计分 HUD 被挡住了。计时和占点分按规则推算，击杀值是挡住之前的。">HUD 被挡 · 推算</span>
         <span class="phase-clock num" title="本阶段剩余时间">{{ clock(status.phaseRemaining) }}</span>
       </div>
@@ -183,6 +188,7 @@ function phaseSegFill(idx: number): number {
         <span class="stars"><span class="mine">{{ stars(status.own.killStars) }}</span><span class="enemy">{{ stars(status.enemy.killStars) }}</span></span>
         <span v-if="kNote" class="note num">{{ kNote }}</span>
       </div>
+      <div v-if="budgetNote" class="budget-row num">{{ budgetNote }}</div>
       <div class="battle-row" title="双方占点分与占领的点数。占点分每 200 一颗星，阶段结束时结算。">
         <span class="label">占点</span>
         <span class="side mine">
@@ -540,4 +546,29 @@ function phaseSegFill(idx: number): number {
 .score { font-size: 14px; font-weight: 600; color: var(--tone); }
 .zones { flex: none; font-size: 14px; font-weight: 700; }
 .colon { margin: 0 1px; color: var(--bax-faint); }
+.posture-pill {
+  padding: 1px 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.posture-pill.good { background: color-mix(in srgb, var(--bax-good) 24%, transparent); color: var(--bax-good); }
+.posture-pill.warn { background: color-mix(in srgb, var(--bax-warn) 24%, transparent); color: var(--bax-warn); }
+.posture-pill.bad { background: color-mix(in srgb, var(--bax-bad) 26%, transparent); color: var(--bax-bad); }
+.budget-line {
+  text-align: center;
+  font-size: 10px;
+  color: var(--bax-soft);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.budget-row {
+  font-size: 11px;
+  color: var(--bax-soft);
+  line-height: 1.25;
+}
 </style>

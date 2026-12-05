@@ -6,21 +6,41 @@ import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import { briefingTheme, replayThemes } from "../replay/theme";
 import { ReplayViewer, type UnitCard, type ViewerPalette } from "../replay/viewer";
+import type { VisionMode } from "../replay/vision-overlay";
 import { commands, errorText } from "../shared/engine";
 import { appearanceRevision } from "../shared/skin";
+import type { ReplaySceneFile } from "../shared/bindings/ReplaySceneFile";
 import type { ScenePlayer } from "../shared/bindings/ScenePlayer";
 import "./replay-skin.css";
 
 const props = defineProps<{ matchId: number; observer: number | null; palette: ViewerPalette }>();
-const emit = defineEmits<{ roster: [players: ScenePlayer[]] }>();
+const emit = defineEmits<{
+  roster: [players: ScenePlayer[]];
+  sceneLoaded: [scene: ReplaySceneFile];
+}>();
 
 const host = ref<HTMLDivElement | null>(null);
 const error = ref("");
 const selectedSupply = ref<string | null>(null);
 const selectedUnit = ref<UnitCard | null>(null);
 let viewer: ReplayViewer | null = null;
+let loaded = false;
+let pendingSeek: { t: number; unitId: number | null; visionTeam?: VisionMode } | null = null;
 let revision = 0;
 let themeId = "";
+
+function applySeek(t: number, unitId: number | null = null, visionTeam?: VisionMode) {
+  if (!viewer || !loaded) {
+    pendingSeek = { t, unitId, visionTeam };
+    return;
+  }
+  const targetT = Math.max(0, t - 5);
+  viewer.seek(targetT);
+  if (unitId != null) viewer.select(unitId);
+  if (visionTeam) viewer.setVisionOverlay(visionTeam);
+}
+
+defineExpose({ seekTo: applySeek });
 
 const skinVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -52,6 +72,7 @@ function onMap(palette: ViewerPalette): ViewerPalette {
 async function load() {
   if (!viewer) return;
   const request = ++revision;
+  loaded = false;
   error.value = "";
   viewer.clear("正在整理回放…");
   try {
@@ -62,7 +83,15 @@ async function load() {
       return;
     }
     emit("roster", scene.players);
+    emit("sceneLoaded", scene);
     await viewer.load(scene, props.observer);
+    if (request !== revision || !viewer) return;
+    loaded = true;
+    if (pendingSeek) {
+      const next = pendingSeek;
+      pendingSeek = null;
+      applySeek(next.t, next.unitId, next.visionTeam);
+    }
   } catch (e) {
     if (request !== revision || !viewer) return;
     error.value = errorText(e);

@@ -45,6 +45,9 @@ export interface AlertSettings {
 export interface Hotkeys {
   toggleOverlay: string;
   toggleLock: string;
+  toggleUnitLookup: string;
+  toggleMapBrief: string;
+  triggerRadarPacer: string;
 }
 
 export interface DiagSettings {
@@ -78,7 +81,13 @@ export const defaults: Settings = {
     expanded: true, airPredictionEnabled: false, airMinimized: false, coverTopHud: true, autoExpand: true, collapseBeforeBattleSecs: 60, animations: true, snapEdges: true,
   },
   "ui.alerts": { sound: true, showOverlay: true },
-  "ui.hotkeys": { toggleOverlay: "Ctrl+Alt+B", toggleLock: "Ctrl+Alt+L" },
+  "ui.hotkeys": {
+    toggleOverlay: "Ctrl+Alt+B",
+    toggleLock: "Ctrl+Alt+L",
+    toggleUnitLookup: "Ctrl+Alt+U",
+    toggleMapBrief: "Ctrl+Alt+M",
+    triggerRadarPacer: "Ctrl+Alt+R",
+  },
   "ui.diag": { level: "standard" },
 };
 

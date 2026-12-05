@@ -69,6 +69,85 @@ pub(crate) fn report_loadout(id: i64, options: &[i64]) -> Option<LoadoutStats> {
     })
 }
 
+/// 己方卡组单卡阵亡冷却数据的版本来源：严格按目录版本门控，避免拿 1.2.2.1 数值伪装 1.3.0 精确值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub enum DeckCooldownSource {
+    Exact130,
+    Exact1221,
+    VersionMismatch,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct DeckCooldownEstimate {
+    /// 仅当版本匹配（1.2.2.1）时给出精确阵亡冷却秒数；版本不匹配时置 None，参考值另见 `reference_secs`。
+    pub death_cooldown_secs: Option<i64>,
+    /// 1.2.2.1 目录下的参考阵亡冷却（用于版本不匹配时显式标注“旧版参考”）。
+    pub reference_secs: Option<i64>,
+    pub catalog_points: Option<i64>,
+    pub source: DeckCooldownSource,
+    pub catalog_version: String,
+    pub note: Option<String>,
+}
+
+/// 查询非固定翼（地面/直升机）单位的阵亡冷却：严格按 `bax_core::loadout::VERSION` ("1.2.2.1") 做版本门控。
+pub fn ground_or_heli_death_cooldown(
+    unit_id: i64,
+    option_ids: &[i64],
+    live_game_version: Option<&str>,
+) -> DeckCooldownEstimate {
+    let catalog_version = VERSION.to_owned();
+    let Some(unit) = CATALOG.units.get(&unit_id) else {
+        return DeckCooldownEstimate {
+            death_cooldown_secs: None,
+            reference_secs: None,
+            catalog_points: None,
+            source: DeckCooldownSource::Unknown,
+            catalog_version,
+            note: Some("未收录于 1.2.2.1 冷却目录".to_owned()),
+        };
+    };
+    let Some((points, modifier)) = loadout_values(unit_id, unit, option_ids) else {
+        return DeckCooldownEstimate {
+            death_cooldown_secs: None,
+            reference_secs: None,
+            catalog_points: None,
+            source: DeckCooldownSource::VersionMismatch,
+            catalog_version,
+            note: Some(format!(
+                "挂载选项超出 {VERSION} 目录，暂不估算地面/直升机冷却"
+            )),
+        };
+    };
+    let delay = configured_delay(unit_id, option_ids, points, modifier, false);
+    if live_game_version == Some(VERSION) {
+        DeckCooldownEstimate {
+            death_cooldown_secs: delay,
+            reference_secs: delay,
+            catalog_points: Some(points),
+            source: DeckCooldownSource::Exact1221,
+            catalog_version,
+            note: None,
+        }
+    } else {
+        let live_label = live_game_version.unwrap_or("未知/1.3.x");
+        DeckCooldownEstimate {
+            death_cooldown_secs: None,
+            reference_secs: delay,
+            catalog_points: Some(points),
+            source: DeckCooldownSource::VersionMismatch,
+            catalog_version,
+            note: Some(format!(
+                "冷却目录版本 {VERSION} 与当前游戏 {live_label} 不一致，仅作参考"
+            )),
+        }
+    }
+}
+
 fn death_delay(id: i64, unit: &Unit, options: &[i64]) -> Option<i64> {
     let (cost, modifier) = loadout_values(id, unit, options)?;
     configured_delay(id, options, cost, modifier, true)
@@ -383,5 +462,25 @@ mod tests {
             CATALOG.pairs.iter().filter_map(|p| p.get(&11)).max(),
             Some(&2)
         );
+    }
+
+    #[test]
+    fn ground_cooldown_is_strictly_version_gated() {
+        // 1.2.2.1 匹配时给出精确阵亡冷却
+        let exact = ground_or_heli_death_cooldown(63, &[1472], Some(VERSION));
+        assert_eq!(exact.source, DeckCooldownSource::Exact1221);
+        assert_eq!(exact.death_cooldown_secs, Some(420));
+
+        // 1.3.0 时显式标为 VersionMismatch，不把旧版数值伪装成当前精确值
+        let mismatch = ground_or_heli_death_cooldown(63, &[1472], Some("1.3.0.1"));
+        assert_eq!(mismatch.source, DeckCooldownSource::VersionMismatch);
+        assert_eq!(mismatch.death_cooldown_secs, None);
+        assert_eq!(mismatch.reference_secs, Some(420));
+        assert!(mismatch.note.as_deref().unwrap_or("").contains("1.2.2.1"));
+
+        // 未知单位返回 Unknown
+        let unknown = ground_or_heli_death_cooldown(999_999, &[], Some("1.3.0.1"));
+        assert_eq!(unknown.source, DeckCooldownSource::Unknown);
+        assert_eq!(unknown.death_cooldown_secs, None);
     }
 }

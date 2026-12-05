@@ -26,15 +26,27 @@ static NAMES: LazyLock<BTreeMap<u32, String>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("specializations.json")).expect("专精名称表")
 });
 
+pub(crate) fn spec_name(id: u32) -> String {
+    NAMES
+        .get(&id)
+        .cloned()
+        .unwrap_or_else(|| format!("专精 #{id}"))
+}
+
+pub(crate) fn spec_unit_ids(spec_id: u32) -> Vec<u32> {
+    CATALOG
+        .units
+        .iter()
+        .filter_map(|(&unit_id, specs)| {
+            (specs.contains(&spec_id) && unit_id >= 0).then_some(unit_id as u32)
+        })
+        .collect()
+}
+
 pub(crate) fn entry(ids: Vec<u32>, games: u32) -> SpecPreference {
     let name = ids
         .iter()
-        .map(|id| {
-            NAMES
-                .get(id)
-                .cloned()
-                .unwrap_or_else(|| format!("专精 #{id}"))
-        })
+        .map(|&id| spec_name(id))
         .collect::<Vec<_>>()
         .join(" + ");
     SpecPreference { ids, name, games }

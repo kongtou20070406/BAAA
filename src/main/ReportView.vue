@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // 一场比赛的战后分析。数据在 Rust 里统计好（bax-core::report），这里只负责画。
 import type { EChartsCoreOption } from "echarts/core";
-import { computed, defineAsyncComponent, ref, shallowRef, useId, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, ref, shallowRef, useId, watch } from "vue";
 
 import type { HistoryRow } from "../shared/bindings/HistoryRow";
 import type { MatchReportView } from "../shared/bindings/MatchReportView";
+import type { ReplaySceneFile } from "../shared/bindings/ReplaySceneFile";
 import PlayerClassBars, { type ClassBarRow } from "./PlayerClassBars.vue";
 import type { PlayerReport } from "../shared/bindings/PlayerReport";
 import type { ScenePlayer } from "../shared/bindings/ScenePlayer";
@@ -33,6 +34,8 @@ import { usePlayerValues } from "../shared/usePlayerValues";
 import { shown } from "../shared/player-display";
 import { matchModeNames } from "../shared/match-presentation";
 import ReplayUnitList from "./ReplayUnitList.vue";
+import { prepareScene } from "../replay/scene";
+import { analyzeReplaySelfCoaching, type ReplaySelfAudit } from "./replay-audit";
 // 回放查看器带着 three.js，打开有回放的比赛时才加载
 const MatchReplayView = defineAsyncComponent(() => import("./MatchReplayView.vue"));
 import { replayPlayerName, useMatchReplay } from "./useMatchReplay";
@@ -56,13 +59,75 @@ const { replay, destructions, listLoading, listError, loadDestructions, busy: re
   useMatchReplay(() => isCancelled() ? null : props.id);
 const replayPrefix = useId();
 const replayOpen = ref(false);
+const replayViewRef = ref<{ seekTo: (t: number, unitId?: number | null, visionTeam?: "off" | "alpha" | "bravo" | "both") => void } | null>(null);
+const replayAnchor = ref<HTMLElement | null>(null);
 const replayRoster = shallowRef<ScenePlayer[]>([]);
+const replaySceneCache = shallowRef<ReplaySceneFile | null>(null);
+const auditOpen = ref(false);
+const auditLoading = ref(false);
+const auditError = ref<string | null>(null);
+const audit = shallowRef<ReplaySelfAudit | null>(null);
 const replayExpanded = ref(new Set<number>());
 watch([() => props.id, isCancelled], () => {
   replayOpen.value = false;
   replayRoster.value = [];
+  replaySceneCache.value = null;
+  auditOpen.value = false;
+  auditLoading.value = false;
+  auditError.value = null;
+  audit.value = null;
   replayExpanded.value.clear();
 }, { flush: "sync" });
+function runAuditOnScene(sceneFile: ReplaySceneFile) {
+  const prepared = prepareScene(sceneFile);
+  audit.value = analyzeReplaySelfCoaching(prepared, props.perspectiveId ?? localId.value);
+}
+function onReplaySceneLoaded(sceneFile: ReplaySceneFile) {
+  replaySceneCache.value = sceneFile;
+  if (auditOpen.value) runAuditOnScene(sceneFile);
+}
+async function toggleAudit() {
+  auditOpen.value = !auditOpen.value;
+  if (!auditOpen.value) return;
+  if (replaySceneCache.value) {
+    runAuditOnScene(replaySceneCache.value);
+    return;
+  }
+  const matchId = replay.value?.matchId ?? props.id;
+  auditLoading.value = true;
+  auditError.value = null;
+  try {
+    const sceneFile = await commands.replayScene(matchId);
+    if (!sceneFile) {
+      auditError.value = "本机尚未载入该场回放，请先点击“展开回放”或“下载/选择本机回放”。";
+      return;
+    }
+    replaySceneCache.value = sceneFile;
+    runAuditOnScene(sceneFile);
+  } catch (error) {
+    auditError.value = errorText(error);
+  } finally {
+    auditLoading.value = false;
+  }
+}
+async function jumpToReplayMoment(t: number, unitId: number, visionTeam: "alpha" | "bravo") {
+  if (!replayOpen.value) {
+    replayOpen.value = true;
+    if (!replay.value) await readReplay("local");
+  }
+  await nextTick();
+  replayAnchor.value?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  // MatchReplayView 为异步组件，首次展开时稍作轮询等待挂载完成再调用 seekTo（最多 3 秒）
+  const start = Date.now();
+  const trySeek = () => {
+    if (replayViewRef.value?.seekTo) {
+      replayViewRef.value.seekTo(t, unitId, visionTeam);
+    } else if (Date.now() - start < 3000) {
+      window.setTimeout(trySeek, 80);
+    }
+  };
+  trySeek();
+}
 function toggleReplay() {
   replayOpen.value = !replayOpen.value;
   if (replayOpen.value && !replay.value) void readReplay("local");
@@ -407,6 +472,9 @@ function pendingText(row: HistoryRow | null | undefined): string {
         <div class="replay-actions">
           <button type="button" :disabled="!!replayBusy" @click="readReplay('import')">选择本机回放…</button>
           <button type="button" :title="replay?.path" :disabled="!!replayBusy" @click="revealReplay">打开文件位置</button>
+          <button type="button" :aria-expanded="auditOpen" @click="toggleAudit">
+            {{ auditOpen ? '收起雷达/视野自检' : '雷达与视野自检' }}
+          </button>
           <button type="button" class="replay-toggle" :aria-expanded="replayOpen" :aria-controls="`${replayPrefix}-panel`" @click="toggleReplay">
             {{ replayOpen ? '收起回放' : '展开回放' }}
           </button>
@@ -414,11 +482,49 @@ function pendingText(row: HistoryRow | null | undefined): string {
       </div>
       <p v-if="replayBusy" class="hint" role="status">{{ replayBusy }}</p>
       <p v-else-if="replayError" class="error" role="alert">{{ replayError }}</p>
-      <div :id="`${replayPrefix}-panel`" :hidden="!replayOpen">
+      <div v-if="auditOpen" class="audit-box">
+        <p v-if="auditLoading" class="hint" role="status">正在统计防空雷达开关与视野盲区阵亡…</p>
+        <p v-else-if="auditError" class="error" role="alert">{{ auditError }}</p>
+        <template v-else-if="audit">
+          <div class="audit-kpis num">
+            <span>防空雷达平台 <b>{{ audit.radarSummary.platformCount }}</b></span>
+            <span>雷达开机占比 <b>{{ audit.hasRadarTelemetry ? `${audit.radarSummary.dutyCyclePct}%` : '无 0xd1 遥测' }}</b></span>
+            <span>雷达切换 <b>{{ audit.radarSummary.totalToggles }} 次</b>（{{ audit.radarSummary.togglesPerMin }}/分）</span>
+            <span :class="{ bad: audit.radarSummary.radarOnDeaths > 0 }">开雷达阵亡 <b>{{ audit.radarSummary.radarOnDeaths }}</b></span>
+            <span>盲区阵亡 <b>{{ audit.visionSummary.visionGapDeaths }}/{{ audit.visionSummary.totalFriendlyDeaths }}</b>（{{ audit.visionSummary.visionGapSharePct }}%）</span>
+            <span>侦察覆盖 <b>{{ audit.visionSummary.reconUptimePct }}%</b></span>
+          </div>
+          <p v-if="!audit.hasRadarTelemetry" class="hint">该回放缺少 0xd1 实时雷达遥测流，雷达开关统计不可用；视野盲区阵亡按未开雷达通视估算。</p>
+          <div v-if="audit.radarOnDeathEvents.length" class="audit-section">
+            <strong>开雷达状态阵亡（防 SEAD / 反炮自检）</strong>
+            <ul class="audit-list">
+              <li v-for="ev in audit.radarOnDeathEvents" :key="`rd-${ev.unitId}-${ev.t}`">
+                <span class="num">{{ mmss(ev.t * 1000) }}</span>
+                <b>{{ ev.unitName }}</b>
+                <span class="hint">被 {{ ev.killerName }} 击毁（死前已持续开雷达 {{ ev.radarOnStreakSecs }}s）</span>
+                <button type="button" class="jump-btn" @click="jumpToReplayMoment(ev.t, ev.unitId, audit.team)">回放定位</button>
+              </li>
+            </ul>
+          </div>
+          <div v-if="audit.visionGapEvents.length" class="audit-section">
+            <strong>视野盲区阵亡（被未点亮敌方击毁，共 {{ audit.visionGapEvents.length }} 次）</strong>
+            <ul class="audit-list">
+              <li v-for="ev in audit.visionGapEvents.slice(0, 15)" :key="`vg-${ev.unitId}-${ev.t}`">
+                <span class="num">{{ mmss(ev.t * 1000) }}</span>
+                <b>{{ ev.unitName }}</b>
+                <span class="hint">被未点亮的 {{ ev.killerName }} 击毁<template v-if="ev.distanceM != null">（距 {{ ev.distanceM }}m）</template></span>
+                <button type="button" class="jump-btn" @click="jumpToReplayMoment(ev.t, ev.unitId, audit.team)">回放定位</button>
+              </li>
+            </ul>
+          </div>
+          <p v-if="!audit.radarOnDeathEvents.length && !audit.visionGapEvents.length" class="hint">未检出开雷达阵亡或视野盲区阵亡记录。</p>
+        </template>
+      </div>
+      <div ref="replayAnchor" :id="`${replayPrefix}-panel`" :hidden="!replayOpen">
         <button v-if="!replay" type="button" :disabled="!!replayBusy" @click="readReplay('download')">下载本场回放</button>
         <p v-if="!replayBusy && !replayError && !replay" class="hint">本机未找到本场回放，单位回收时间可能不准确。</p>
-        <MatchReplayView v-if="replayOpen && replay" :key="replay.path" :match-id="replay.matchId" :palette="replayPalette"
-          :observer="perspectiveId ?? localId" @roster="replayRoster = $event" />
+        <MatchReplayView v-if="replayOpen && replay" ref="replayViewRef" :key="replay.path" :match-id="replay.matchId" :palette="replayPalette"
+          :observer="perspectiveId ?? localId" @roster="replayRoster = $event" @scene-loaded="onReplaySceneLoaded" />
       </div>
       <details v-for="p in extraReplayPlayers" :key="p.id ?? 'unknown'" class="replay-extra">
         <summary>{{ replayPlayerName(p) }} · 单位摧毁明细</summary>
@@ -548,6 +654,43 @@ function pendingText(row: HistoryRow | null | undefined): string {
 .replay-panel p, .replay-extra { margin-top: 6px; }
 .replay-panel > .row { flex-wrap: wrap; }
 .replay-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
+.audit-box {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--bax-border);
+  border-radius: var(--bax-radius-xs);
+  background: var(--bax-surface-2);
+  display: grid;
+  gap: 8px;
+  font-size: calc(12px * var(--bax-font-scale));
+}
+.audit-kpis { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--bax-soft); }
+.audit-kpis b { color: var(--bax-fg); }
+.audit-kpis .bad b { color: var(--bax-bad); }
+.audit-section { display: grid; gap: 4px; }
+.audit-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+.audit-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 4px 6px;
+  border-radius: var(--bax-radius-xs);
+  background: var(--bax-surface);
+}
+.jump-btn {
+  margin-inline-start: auto;
+  padding: 2px 8px;
+  font-size: calc(11px * var(--bax-font-scale));
+}
 .replay-player, .replay-extra summary { cursor: pointer; }
 .team-stats .disclose { flex: none; padding: 0; min-width: 24px; min-height: 24px; border: 0; background: transparent; color: var(--bax-accent-text); }
 .replay-player:hover { background: var(--bax-surface); }

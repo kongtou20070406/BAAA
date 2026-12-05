@@ -22,7 +22,7 @@
 
 mod clock;
 mod config;
-mod cooldowns;
+pub mod cooldowns;
 pub mod diag;
 mod engine;
 pub mod history;
@@ -45,6 +45,7 @@ mod spec_worker;
 mod specs;
 mod strength;
 mod strength_worker;
+pub mod threat_brief;
 pub mod unit_catalog;
 mod unit_preferences;
 

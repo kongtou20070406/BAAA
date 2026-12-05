@@ -27,6 +27,67 @@ pub fn default_rules() -> Vec<ReminderRule> {
     Vec::new()
 }
 
+/// 预设的一条排位战术计时模板（不含编号，导入时由引擎逐条分配稳定编号）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct ReminderPreset {
+    pub at_secs: u32,
+    pub label: String,
+    pub group: String,
+}
+
+/// Broken Arrow 45 分钟三阶段排位标准预设（开局空优窗口 + 各阶段结束前 2 分钟/1 分钟冲分提示）。
+pub fn ranked_phase_presets() -> Vec<ReminderPreset> {
+    vec![
+        ReminderPreset {
+            at_secs: 60,
+            label: "开局 1 分钟：首轮空军/抢点接敌窗口".to_owned(),
+            group: "开局".to_owned(),
+        },
+        ReminderPreset {
+            at_secs: 13 * 60,
+            label: "阶段 I 倒计时 2 分钟：控战损并卡住关键占点".to_owned(),
+            group: "阶段 I".to_owned(),
+        },
+        ReminderPreset {
+            at_secs: 14 * 60,
+            label: "阶段 I 最后 60 秒：避免无谓送分掉星".to_owned(),
+            group: "阶段 I".to_owned(),
+        },
+        ReminderPreset {
+            at_secs: 15 * 60,
+            label: "进入阶段 II：双倍占点权重开始，检查防空雷达位置".to_owned(),
+            group: "阶段 II".to_owned(),
+        },
+        ReminderPreset {
+            at_secs: 28 * 60,
+            label: "阶段 II 倒计时 2 分钟：评估补点抢星或守分".to_owned(),
+            group: "阶段 II".to_owned(),
+        },
+        ReminderPreset {
+            at_secs: 29 * 60,
+            label: "阶段 II 最后 60 秒：防偷点与反炮移位".to_owned(),
+            group: "阶段 II".to_owned(),
+        },
+        ReminderPreset {
+            at_secs: 30 * 60,
+            label: "进入阶段 III：三倍决胜阶段，预留防空与救火机动队".to_owned(),
+            group: "阶段 III".to_owned(),
+        },
+        ReminderPreset {
+            at_secs: 43 * 60,
+            label: "终局倒计时 2 分钟：核对星差与击杀余量".to_owned(),
+            group: "终局".to_owned(),
+        },
+        ReminderPreset {
+            at_secs: 44 * 60,
+            label: "终局最后 60 秒：按星差执行强攻或全线保分".to_owned(),
+            group: "终局".to_owned(),
+        },
+    ]
+}
+
 /// 规则在一场比赛里的结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -226,5 +287,23 @@ mod tests {
         assert_eq!(json["atSecs"], 600);
         let back: ReminderRule = serde_json::from_value(json).expect("可反序列化");
         assert_eq!(back, rule(1, 600));
+    }
+
+    #[test]
+    fn ranked_phase_presets_are_valid_and_strictly_ordered() {
+        let presets = ranked_phase_presets();
+        assert!(presets.len() >= 8);
+        assert!(presets.windows(2).all(|w| w[0].at_secs < w[1].at_secs));
+        let rules: Vec<ReminderRule> = presets
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| ReminderRule {
+                id: (i + 1) as u32,
+                at_secs: p.at_secs,
+                label: p.label,
+                enabled: true,
+            })
+            .collect();
+        assert_eq!(validate(&rules), Ok(()));
     }
 }
