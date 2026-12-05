@@ -10,9 +10,14 @@ import type { Snapshot } from "./bindings/Snapshot";
 import { commands } from "./engine";
 import { upgradeRadarBaselines } from "./player-analysis";
 
+// 固定快捷键，与 src-tauri/src/hotkeys.rs 一致。
+export const AR_TOGGLE_HOTKEY = "Ctrl+Alt+G";
+
 export interface OverlayAppearance {
   /** 背景不透明度，0.3～1 */
   opacity: number;
+  /** 不透明度 0.4～1，供地面 AR 点位使用。 */
+  arOpacity: number;
   /** 渐变起点距左边缘的宽度比例，0～1 */
   fadePosition: number;
   /** 左边缘保留的背景不透明度比例，0～1 */
@@ -66,6 +71,7 @@ export interface ComplianceSettings {
   l1VoiceEnabled: boolean;
   /** L2 敌方标记扫描：默认关闭，联机/排位强警示；未开启时不执行敌机红标像素扫描 */
   l2EnemyMarkerScan: boolean;
+  arGroundOverlay: boolean;
 }
 
 export interface ByokAdvisorSettings {
@@ -101,7 +107,7 @@ export const defaults: Settings = {
   "ui.skin": defaultAppearance,
   "ui.sortie": { height: 600, playersHeight: 400 },
   "ui.overlay": {
-    opacity: 1, fadePosition: 0.5, fadeEndOpacity: 0.2, scale: 1, width: 340,
+    opacity: 1, arOpacity: 0.82, fadePosition: 0.5, fadeEndOpacity: 0.2, scale: 1, width: 340,
     expanded: true, airPredictionEnabled: false, airMinimized: false, coverTopHud: true, autoExpand: true, collapseBeforeBattleSecs: 60, animations: true, snapEdges: true,
   },
   "ui.alerts": { sound: true, showOverlay: true },
@@ -119,6 +125,7 @@ export const defaults: Settings = {
     l1SoundEnabled: true,
     l1VoiceEnabled: false,
     l2EnemyMarkerScan: false,
+    arGroundOverlay: false,
   },
   "ui.byokAdvisor": {
     enabled: false,

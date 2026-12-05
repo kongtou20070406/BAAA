@@ -19,6 +19,7 @@ path = "src/bin/baaa-game-watch.rs"
 [features]
 default = []
 installed-updater = []
+ts = ["dep:ts-rs"]
 
 [build-dependencies]
 tauri-build = { version = "~2.6", features = [] }
@@ -28,6 +29,7 @@ anyhow.workspace = true
 bax-store.workspace = true
 semver = { version = "1", features = ["serde"] }
 base64 = "0.22"
+jpeg-decoder = { version = "0.3", default-features = false }
 minisign-verify = "0.2"
 bax-core.workspace = true
 bax-engine.workspace = true
@@ -37,6 +39,7 @@ serde_json.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+ts-rs = { workspace = true, optional = true }
 # 2.12 起要求 Rust 1.90；前端的 @tauri-apps/api 要停在同一个次版本 2.11
 tauri = { version = "~2.11", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "~2.3"

@@ -101,6 +101,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::check_data_sources,
             commands::get_snapshot,
+            commands::get_battle_status,
             crate::updater::check_update,
             crate::updater::set_automatic_updates,
             crate::updater::install_update,
@@ -117,6 +118,7 @@ pub fn run() {
             commands::reserve_reminder_id,
             commands::calibrate,
             commands::set_ui_setting,
+            commands::set_ar_scene,
             commands::set_overlay_locked,
             commands::set_overlay_hotspot,
             commands::fit_overlay,
@@ -213,12 +215,14 @@ pub fn run() {
             app.manage(hotkeys::HotkeyState::default());
             app.manage(commands::UiErrorLimiter::default());
             app.manage(crate::air::AirState::default());
+            app.manage(crate::battle::Latest::default());
 
             let handle = app.handle();
             crate::updater::start(handle.clone());
             #[cfg(windows)]
             start_game_lifecycle(handle.clone(), &data_dir);
             overlay::create(handle, &ui, !start_hidden)?;
+            crate::ar::runtime::start(handle);
             tray::create(handle)?;
             hotkeys::apply(handle, &ui);
             forward_snapshots(handle.clone(), snapshots);
@@ -341,7 +345,11 @@ fn forward_snapshots(app: AppHandle, mut snapshots: watch::Receiver<Arc<Snapshot
                 overlay::on_alert(&app, &snapshot.ui);
             }
             if snapshot.ui != last_ui {
-                if snapshot.ui.get(hotkeys::SETTINGS_KEY) != last_ui.get(hotkeys::SETTINGS_KEY) {
+                crate::ar::runtime::settings_changed(&app, &snapshot.ui);
+                if snapshot.ui.get(hotkeys::SETTINGS_KEY) != last_ui.get(hotkeys::SETTINGS_KEY)
+                    || crate::ar::runtime::opted_in(&snapshot.ui)
+                        != crate::ar::runtime::opted_in(&last_ui)
+                {
                     hotkeys::apply(&app, &snapshot.ui);
                 }
                 last_ui = snapshot.ui.clone();

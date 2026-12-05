@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "悬浮窗与主窗口：接收快照事件、拖动悬浮窗。悬浮窗的大小由 BAX 自己的 fit_overlay 命令调整（要和贴边一起算位置）；BAX 自己的命令默认对所有窗口开放。",
-  "windows": ["overlay", "main"],
+  "windows": ["overlay", "main", "ar"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging"

@@ -14,6 +14,7 @@ use crate::overlay;
 pub const SETTINGS_KEY: &str = "ui.hotkeys";
 /// 战术快捷键发给悬浮窗的轻量动作事件。
 pub const OVERLAY_ACTION_EVENT: &str = "bax://overlay-action";
+const AR_TOGGLE_HOTKEY: &str = "Ctrl+Alt+G";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -44,6 +45,7 @@ enum Action {
     ToggleUnitLookup,
     ToggleMapBrief,
     TriggerRadarPacer,
+    ToggleAr,
 }
 
 /// 当前注册成功的快捷键。
@@ -66,28 +68,36 @@ pub fn apply(app: &AppHandle, ui: &BTreeMap<String, serde_json::Value>) {
     let mut bound = Vec::new();
     let mut errors = Vec::new();
     for (action, text, name) in [
+        (Action::ToggleAr, AR_TOGGLE_HOTKEY, "地面 AR 点位"),
         (
             Action::ToggleOverlay,
-            &hotkeys.toggle_overlay,
+            hotkeys.toggle_overlay.as_str(),
             "显示/隐藏悬浮窗",
         ),
-        (Action::ToggleLock, &hotkeys.toggle_lock, "锁定/解锁悬浮窗"),
+        (
+            Action::ToggleLock,
+            hotkeys.toggle_lock.as_str(),
+            "锁定/解锁悬浮窗",
+        ),
         (
             Action::ToggleUnitLookup,
-            &hotkeys.toggle_unit_lookup,
+            hotkeys.toggle_unit_lookup.as_str(),
             "兵种光学/互见速查",
         ),
         (
             Action::ToggleMapBrief,
-            &hotkeys.toggle_map_brief,
+            hotkeys.toggle_map_brief.as_str(),
             "地图点位与地形速查",
         ),
         (
             Action::TriggerRadarPacer,
-            &hotkeys.trigger_radar_pacer,
+            hotkeys.trigger_radar_pacer.as_str(),
             "防空雷达反辐射节拍器",
         ),
     ] {
+        if action == Action::ToggleAr && !(cfg!(windows) && crate::ar::runtime::opted_in(ui)) {
+            continue;
+        }
         let text = text.trim();
         if text.is_empty() {
             continue;
@@ -155,6 +165,7 @@ pub fn handle(app: &AppHandle, shortcut: &Shortcut, event: ShortcutEvent) {
         Some(Action::ToggleUnitLookup) => dispatch_overlay_action(app, "unit-lookup"),
         Some(Action::ToggleMapBrief) => dispatch_overlay_action(app, "map-brief"),
         Some(Action::TriggerRadarPacer) => dispatch_overlay_action(app, "radar-pacer"),
+        Some(Action::ToggleAr) => crate::ar::runtime::toggle(app),
         None => {}
     }
 }

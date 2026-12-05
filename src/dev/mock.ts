@@ -444,6 +444,8 @@ export function installMock(options: { locked?: boolean; collapsed?: boolean; pl
           { name: "主源 · 近期对局", available: true, message: "预览样本：查询成功", latencyMs: 180, checkedAt: Math.floor(Date.now() / 1000) },
           ...["社区标记", "昵称搜索", "单位目录"].map(name => ({ name: `BATrace · ${name}`, available: false, message: "预览样本：HTTP 404", latencyMs: 120, checkedAt: Math.floor(Date.now() / 1000) })),
         ]), 900));
+      case "get_battle_status":
+        return null;
       case "get_snapshot":
         return structuredClone(fixtureSnapshot);
       case "set_ui_setting": {

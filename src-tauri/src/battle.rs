@@ -6,15 +6,36 @@
 
 pub mod hud;
 pub mod model;
+#[cfg(any(windows, test))]
+mod ownership;
 
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub use model::BattleStatus;
 
 /// 战况事件：载荷是 [`BattleStatus`]，HUD 消失后发一次 `null`。前端的对应定义在 `src/shared/battle.ts`。
 pub const BATTLE_EVENT: &str = "bax://battle";
+
+/// A newly opened webview can join a paused replay between identical HUD readings.
+#[derive(Default)]
+pub struct Latest(Mutex<Option<BattleStatus>>);
+
+impl Latest {
+    pub fn snapshot(&self) -> Option<BattleStatus> {
+        self.0.lock().ok()?.clone()
+    }
+}
+
+fn publish(app: &AppHandle, status: Option<&BattleStatus>) {
+    if let Ok(mut latest) = app.state::<Latest>().0.lock() {
+        *latest = status.cloned();
+    }
+    let _ = app.emit(BATTLE_EVENT, status);
+}
+
 /// 界面设置里的开关：`{"enabled": false}` 时不读画面。
 pub const SETTINGS_KEY: &str = "ui.battle";
 
@@ -29,19 +50,34 @@ const HOLD_LIMIT: Duration = Duration::from_secs(300);
 /// 读不到的头几秒不动画面，之后才换成推算值并标出来。
 const ESTIMATE_AFTER_MISSES: u32 = 4;
 
-/// 截一次游戏画面，读计分 HUD。启用空军预测且比赛进行中时截整个客户区，交给空军计时识别战机；
-/// 其余时候只截顶部一条。
+#[derive(Default)]
+struct Reader {
+    #[cfg(windows)]
+    maps: ownership::runtime::Cache,
+}
+
+/// 一次截图同时供计分、地图占点和可选空军识别使用。
 #[cfg(windows)]
-fn read_once(app: &AppHandle, whole: bool) -> Option<model::Reading> {
-    let rows = if whole {
+fn read_once(
+    app: &AppHandle,
+    reader: &mut Reader,
+    capture_air: bool,
+) -> Option<(model::Reading, model::ObjectiveStates)> {
+    let snapshot = app
+        .try_state::<crate::app::AppState>()
+        .map(|state| state.engine.snapshot());
+    let registered = snapshot
+        .as_ref()
+        .and_then(|snapshot| crate::map_assets::active_map(snapshot))
+        .and_then(|active| Some((reader.maps.get(app, active.name)?, active.layout)));
+    let rows = if capture_air || registered.is_some() {
         hud::BASE_HEIGHT
     } else {
-        hud::BASE_ROWS
+        hud::CAPTURE_ROWS
     };
     let shot = crate::win32::capture_game_top(rows)?;
-    let top = ((hud::BASE_ROWS * shot.client_height as f32 / hud::BASE_HEIGHT).ceil() as usize)
-        .min(shot.height);
-    if whole && shot.height == shot.client_height as usize {
+    let complete = shot.height == shot.client_height;
+    if capture_air && complete {
         crate::air::observe_frame(
             app,
             &crate::air::screen::Frame {
@@ -51,22 +87,33 @@ fn read_once(app: &AppHandle, whole: bool) -> Option<model::Reading> {
             },
         );
     }
-    hud::read(&hud::Strip {
-        width: shot.width,
-        height: top,
-        bgra: shot.bgra.get(..shot.width * top * 4)?,
-        center_x: shot.width as f32 / 2.0,
-        scale: shot.client_height as f32 / hud::BASE_HEIGHT,
-    })
+    let (reading, counts) =
+        hud::read_client(shot.width, shot.height, shot.client_height, &shot.bgra)?;
+    let states = registered
+        .filter(|_| complete)
+        .and_then(|(map, preferred)| {
+            let counts = counts?;
+            let frame = ownership::Frame {
+                width: shot.width,
+                height: shot.height,
+                bgra: &shot.bgra,
+            };
+            Some(map.resolve(counts, Some(&preferred), &frame))
+        })
+        .unwrap_or_default();
+    Some((reading, states))
 }
 
 #[cfg(not(windows))]
-fn read_once(_app: &AppHandle, _whole: bool) -> Option<model::Reading> {
+fn read_once(
+    _app: &AppHandle,
+    _reader: &mut Reader,
+    _capture_air: bool,
+) -> Option<(model::Reading, model::ObjectiveStates)> {
     None
 }
 
 fn enabled(app: &AppHandle) -> bool {
-    use tauri::Manager;
     app.try_state::<crate::app::AppState>()
         .map(|state| {
             state
@@ -102,6 +149,8 @@ pub fn start(app: AppHandle) {
     let spawned = std::thread::Builder::new()
         .name("bax-battle".into())
         .spawn(move || {
+            let mut reader = Reader::default();
+            let mut shown_objectives = model::ObjectiveStates::new();
             // 已经发给悬浮窗的读数和读到它的时刻，以及一次还没被认可的突变。
             let mut shown: Option<(model::Reading, Instant)> = None;
             let mut doubted: Option<model::Reading> = None;
@@ -116,13 +165,24 @@ pub fn start(app: AppHandle) {
                 let own_adjutant = crate::overlay::l1_adjutant_enabled(&app);
                 let capture_air_hud = predict_air || own_adjutant;
                 let reading = if enabled(&app) {
-                    read_once(&app, capture_air_hud && shown.is_some() && in_match(&app))
+                    read_once(
+                        &app,
+                        &mut reader,
+                        capture_air_hud && shown.is_some() && in_match(&app),
+                    )
                 } else {
                     None
                 };
-                let Some(reading) = reading else {
+                let Some((reading, objectives)) = reading else {
                     if let Some((last, at)) = shown {
                         misses += 1;
+                        if !shown_objectives.is_empty() {
+                            // Ownership must describe a visible frame; clear it on the first miss.
+                            shown_objectives.clear();
+                            let mut status = model::status(last);
+                            status.stale_secs = at.elapsed().as_secs().max(1) as u32;
+                            publish(&app, Some(&status));
+                        }
                         let hold = in_match(&app) && at.elapsed() < HOLD_LIMIT;
                         if !hold && misses >= MISSES_BEFORE_CLEAR {
                             tracing::info!(
@@ -131,7 +191,7 @@ pub fn start(app: AppHandle) {
                                 estimated,
                                 "计分 HUD 不在画面上，停止显示战况"
                             );
-                            let _ = app.emit(BATTLE_EVENT, Option::<&BattleStatus>::None);
+                            publish(&app, None);
                             crate::overlay::sync_top_hud_cover(&app, false);
                             (shown, doubted) = (None, None);
                             (misses, reads, rejected, estimated) = (0, 0, 0, 0);
@@ -143,7 +203,7 @@ pub fn start(app: AppHandle) {
                             let mut status = model::status(model::advance(last, secs));
                             status.stale_secs = secs.max(1);
                             estimated += 1;
-                            let _ = app.emit(BATTLE_EVENT, Some(&status));
+                            publish(&app, Some(&status));
                         }
                     }
                     continue;
@@ -178,14 +238,20 @@ pub fn start(app: AppHandle) {
                 }
                 crate::overlay::sync_top_hud_cover(&app, true);
                 let was_estimating = shown.is_some_and(|(_, at)| at.elapsed() >= ACTIVE_POLL * 2);
-                if shown.is_some_and(|(last, _)| last == reading) && !was_estimating {
+                if shown.is_some_and(|(last, _)| last == reading)
+                    && objectives == shown_objectives
+                    && !was_estimating
+                {
                     shown = Some((reading, Instant::now()));
                     continue;
                 }
                 if shown.is_none() {
                     tracing::info!(remaining = reading.remaining, "读到计分 HUD，开始显示战况");
                 }
-                let _ = app.emit(BATTLE_EVENT, Some(&model::status(reading)));
+                let mut status = model::status(reading);
+                status.objective_states = objectives;
+                publish(&app, Some(&status));
+                shown_objectives = status.objective_states;
                 shown = Some((reading, Instant::now()));
             }
         });

@@ -26,6 +26,7 @@ export default defineConfig({
       input: {
         main: root("./index.html"),
         overlay: root("./overlay.html"),
+        ar: root("./ar.html"),
       },
     },
   },

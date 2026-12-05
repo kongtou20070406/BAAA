@@ -28,6 +28,13 @@ pub async fn check_data_sources(state: State<'_, AppState>) -> Result<serde_json
 
 type CommandResult = Result<(), String>;
 
+#[tauri::command]
+pub fn get_battle_status(
+    state: State<'_, crate::battle::Latest>,
+) -> Option<crate::battle::BattleStatus> {
+    state.snapshot()
+}
+
 /// 命令被拒绝或失败时记一条诊断日志，再把原因交给前端。
 fn rejected(command: &'static str) -> impl FnOnce(CommandError) -> String {
     move |err| {
@@ -281,6 +288,17 @@ pub async fn set_ui_setting(
         .set_ui_setting(key, value)
         .await
         .map_err(rejected("set_ui_setting"))
+}
+
+#[tauri::command]
+pub fn set_ar_scene(
+    app: AppHandle,
+    window: tauri::Webview,
+    slug: Option<String>,
+    phase: u8,
+    pins: Vec<crate::ar::runtime::ScenePin>,
+) -> CommandResult {
+    crate::ar::runtime::set_scene(&app, window.label(), slug, phase, pins)
 }
 
 #[tauri::command]

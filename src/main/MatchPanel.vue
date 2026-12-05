@@ -26,6 +26,8 @@ import { usePlayerRatings } from "../shared/usePlayerRatings";
 import { shown } from "../shared/player-display";
 import ThreatDeckCard from "../shared/ThreatDeckCard.vue";
 import MapBriefCard from "../shared/MapBriefCard.vue";
+import { inferLiveMapLayout } from "../shared/map-brief";
+import { useBattle } from "../shared/battle";
 import UnitLookupPanel from "../shared/UnitLookupPanel.vue";
 
 const tacticalTab = ref<"threat" | "map" | "lookup">("threat");
@@ -33,7 +35,18 @@ const tacticalTab = ref<"threat" | "map" | "lookup">("threat");
 const snapshot = useSnapshot();
 const now = useNow(1000);
 const current = computed(() => snapshot.value?.current ?? null);
+const replay = computed(() => snapshot.value?.replay ?? null);
+const battle = useBattle();
+const mapBriefLayout = computed(() => inferLiveMapLayout(snapshot.value));
+const mapBriefHudActive = computed(() => !!replay.value
+  || current.value?.phase === "deployment" || current.value?.phase === "inBattle");
 const { report, failure: reportFailure } = useCurrentReport(snapshot);
+const mapBriefReplayReport = computed(() => report.value?.matchId === replay.value?.matchId ? report.value : null);
+const mapBriefMap = computed(() => replay.value
+  ? replay.value.map ?? mapBriefReplayReport.value?.map : current.value?.map);
+const mapBriefTeam = computed(() => replay.value
+  ? replay.value.players.find(p => p.id === snapshot.value?.selfId)?.team ?? mapBriefReplayReport.value?.selfTeam
+  : current.value?.selfTeam);
 const specsFor = (p: RosterRow) => matchSpecs(p, current.value, report.value);
 const message = ref<string | null>(null);
 const refreshing = ref(false);
@@ -195,7 +208,9 @@ async function refresh() {
       <span class="hint">悬浮窗快捷键：Ctrl+Alt+U 查兵 · Ctrl+Alt+M 地图 · Ctrl+Alt+R 防 SEAD 节拍</span>
     </div>
     <ThreatDeckCard v-if="tacticalTab === 'threat'" :match="current" />
-    <MapBriefCard v-else-if="tacticalTab === 'map'" :key="current?.matchId" :map-name="current?.map" :self-team="current?.selfTeam" />
+    <MapBriefCard v-else-if="tacticalTab === 'map'" :key="replay ? `replay-${replay.matchId}` : current?.matchId" :map-name="mapBriefMap"
+      :self-team="mapBriefTeam" :hud-active="mapBriefHudActive" :live-layout="mapBriefLayout"
+      :battle="mapBriefHudActive ? battle : null" />
     <UnitLookupPanel v-else />
   </section>
 </template>

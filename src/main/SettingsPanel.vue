@@ -17,7 +17,7 @@ import {
   worstContrast,
 } from "../shared/appearance";
 import { commands, errorText, useAppStatus, useSnapshot, type SourceCheck } from "../shared/engine";
-import { type ByokAdvisorSettings, type DiagSettings, type Hotkeys, saveSetting, useSetting } from "../shared/settings";
+import { AR_TOGGLE_HOTKEY, type ByokAdvisorSettings, type DiagSettings, type Hotkeys, saveSetting, useSetting } from "../shared/settings";
 import { appearanceRevision } from "../shared/skin";
 import { type SkinId, skins } from "../shared/skins";
 import PlayerDisplaySettings from "./PlayerDisplaySettings.vue";
@@ -593,6 +593,30 @@ async function exportDiag() {
         </div>
       </div>
 
+      <label for="ar-ground-overlay">地面 AR 点位</label>
+      <label class="check">
+        <input
+          id="ar-ground-overlay"
+          type="checkbox"
+          :checked="compliance.arGroundOverlay"
+          @change="run(() => saveSetting(compliance, 'ui.compliance', { arGroundOverlay: ($event.target as HTMLInputElement).checked }))"
+        />
+        我确认仅在离线训练或游戏内回放中使用实验地面标记。启用后按 {{ AR_TOGGLE_HOTKEY }} 显示或隐藏。
+      </label>
+      <label for="ar-opacity">地面 AR 不透明度</label>
+      <div class="row">
+        <input
+          id="ar-opacity"
+          type="range"
+          min="40"
+          max="100"
+          step="1"
+          :disabled="!compliance.arGroundOverlay"
+          :value="Math.round(appearance.arOpacity * 100)"
+          @change="run(() => saveSetting(appearance, 'ui.overlay', { arOpacity: ($event.target as HTMLInputElement).valueAsNumber / 100 }))"
+        />
+        <span class="num">{{ Math.round(appearance.arOpacity * 100) }}%</span>
+      </div>
       <label>L2 敌方标记像素扫描</label>
       <div class="col">
         <label class="check">
@@ -692,6 +716,8 @@ async function exportDiag() {
         @blur="recordingSlot = null"
         @keydown.prevent="captureHotkey($event, 'triggerRadarPacer')"
       />
+      <label>显示 / 隐藏地面 AR</label>
+      <span>{{ AR_TOGGLE_HOTKEY }}（启用地面 AR 后可用）</span>
     </div>
     <div class="row actions">
       <button class="primary" @click="saveHotkeys">保存快捷键</button>

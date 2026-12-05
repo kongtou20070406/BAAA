@@ -279,6 +279,63 @@ fn log_placement(window: &WebviewWindow) {
     );
 }
 
+#[cfg(windows)]
+pub fn create_ar(app: &AppHandle) -> tauri::Result<()> {
+    use crate::ar::runtime::LABEL;
+
+    WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("ar.html".into()))
+        .title("BAAA 地面 AR")
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focusable(false)
+        .focused(false)
+        .visible(false)
+        .build()?;
+    Ok(())
+}
+
+/// Called on the window thread. Returns true only when the overlay can be sampled.
+#[cfg(windows)]
+pub fn set_ar_bounds(app: &AppHandle, bounds: Option<(i32, i32, i32, i32)>) -> bool {
+    use crate::win32;
+
+    let Some(window) = app.get_webview_window(crate::ar::runtime::LABEL) else {
+        return false;
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    let hwnd = hwnd.0;
+    let before = win32::window_state(hwnd);
+    let Some((x, y, width, height)) = bounds else {
+        if before.is_some_and(win32::WindowState::shown) {
+            win32::hide(hwnd);
+        }
+        return false;
+    };
+    let target = tauri::PhysicalPosition::new(x, y);
+    let size = tauri::PhysicalSize::new(width as u32, height as u32);
+    if before.is_some_and(win32::WindowState::healthy)
+        && window
+            .outer_position()
+            .is_ok_and(|position| position == target)
+        && window.outer_size().is_ok_and(|current| current == size)
+    {
+        return true;
+    }
+    let applied = win32::set_click_through(hwnd, true)
+        && win32::set_bounds(hwnd, x, y, width, height)
+        && win32::show_without_activating(hwnd);
+    if !applied {
+        win32::hide(hwnd);
+    }
+    applied
+}
+
 /// 主显示器右上角，留出一点边距。
 fn default_position(window: &WebviewWindow) -> Option<LogicalPosition<f64>> {
     let monitor = window.primary_monitor().ok().flatten()?;

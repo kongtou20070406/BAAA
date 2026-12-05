@@ -3,6 +3,8 @@
 //! 规则取自 1.3.0 排位回放里的服务器数据（4 场 5v5）：占点分每秒变化一次，朝着
 //! “领先点数 × 200”滑动；阶段结束时按占点分和击杀领先量各给最多 3 颗星。
 
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 /// 每领先一个点对应的占点分，也是相邻两颗占点星的间隔。
@@ -71,6 +73,7 @@ pub fn kill_stars(lead: i32) -> i32 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct StarChange {
     pub secs: u32,
@@ -94,6 +97,28 @@ pub struct Reading {
     pub enemy: SideReading,
 }
 
+/// 目标区的地图归属。顶栏提供各色总数，混色时用小地图轮廓确定目标 UID。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "camelCase")]
+pub enum ObjectiveState {
+    Ally,
+    Enemy,
+    Neutral,
+}
+
+impl ObjectiveState {
+    pub(super) fn index(self) -> usize {
+        match self {
+            Self::Ally => 0,
+            Self::Enemy => 1,
+            Self::Neutral => 2,
+        }
+    }
+}
+
+pub type ObjectiveStates = BTreeMap<u32, ObjectiveState>;
+
 /// 两次读数之间的变化是否说得通：计时只会往前走，同一阶段内击杀值不会减少，占点分每秒最多变几分。
 ///
 /// 用来挡掉偶尔认错一个数字的读数；拖动回放进度这类真正的跳变，会在下一次读数时被认可。
@@ -115,6 +140,7 @@ pub fn follows(previous: &Reading, next: &Reading) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub enum Alert {
     /// 再多一点净击杀就能多拿一颗星，或打掉对方一颗。
@@ -128,6 +154,7 @@ pub enum Alert {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct SideStatus {
     pub conquest: i32,
@@ -142,14 +169,21 @@ pub struct SideStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "camelCase")]
 pub struct BattleStatus {
     /// 1 到 3。
+    #[cfg_attr(feature = "ts", ts(type = "1 | 2 | 3"))]
     pub phase: u8,
+    /// 旧版字段，与 phaseRemainingSecs 同值。
     pub phase_remaining: u32,
+    pub phase_remaining_secs: u32,
     pub remaining: u32,
     pub own: SideStatus,
     pub enemy: SideStatus,
+    /// 当前地图 map.json 的目标区 UID（JSON 对象键）。无法确认的点省略。
+    #[cfg_attr(feature = "ts", ts(as = "BTreeMap<u32, ObjectiveState>"))]
+    pub objective_states: ObjectiveStates,
     /// 己方击杀值减对方击杀值。
     pub kill_lead: i32,
     /// 净击杀再涨这么多，星数就向己方有利的方向变一颗；已经封顶时没有。
@@ -224,9 +258,11 @@ pub fn status(reading: Reading) -> BattleStatus {
     BattleStatus {
         phase,
         phase_remaining,
+        phase_remaining_secs: phase_remaining,
         remaining: reading.remaining,
         own,
         enemy,
+        objective_states: ObjectiveStates::new(),
         kill_lead,
         kill_need,
         kill_spare,
@@ -349,6 +385,7 @@ mod tests {
     fn phases_are_counted_from_the_time_remaining() {
         let at = |remaining| {
             let s = status(reading(remaining, (0, 0, 0), (0, 0, 0)));
+            assert_eq!(s.phase_remaining_secs, s.phase_remaining);
             (s.phase, s.phase_remaining)
         };
         assert_eq!(at(2700), (1, 900));

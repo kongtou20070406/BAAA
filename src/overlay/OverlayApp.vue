@@ -16,6 +16,7 @@ import { computed, nextTick, onBeforeUpdate, onMounted, onUnmounted, onUpdated, 
 import { commands, errorText, onOverlayAction, useAppStatus, useSnapshot, type HudCover } from "../shared/engine";
 import UnitLookupPanel from "../shared/UnitLookupPanel.vue";
 import MapBriefCard from "../shared/MapBriefCard.vue";
+import { inferLiveMapLayout } from "../shared/map-brief";
 import ThreatDeckCard from "../shared/ThreatDeckCard.vue";
 import {
   createManualTimer,
@@ -278,6 +279,9 @@ const barShare = computed(() => meter.value && (oddsShown.value || !expanded.val
 
 // 对局进行中读到计分 HUD 时，战况条顶替胜率条；HUD 消失后换回来。
 const battle = useBattle();
+const mapBriefHudActive = computed(() => !!replay.value
+  || current.value?.phase === "deployment" || current.value?.phase === "inBattle");
+const mapBriefLayout = computed(() => inferLiveMapLayout(snapshot.value));
 // 收起的过程中仍要有内容可画，所以留着最后一次的读数。
 const lastBattle = ref<BattleStatus | null>(null);
 watch(battle, (status) => { if (status) lastBattle.value = status; }, { immediate: true });
@@ -1025,8 +1029,9 @@ watch(appearance, () => requestAnimationFrame(relayout));
         <button type="button" class="drawer-close" title="关闭战术抽屉 (Esc)" @click="closeDrawer">×</button>
       </div>
       <UnitLookupPanel v-if="activeDrawer === 'unit-lookup'" compact autofocus @request-focus="syncInputFocus('unit-lookup')" />
-      <MapBriefCard v-else-if="activeDrawer === 'map-brief'" :key="replay?.matchId ?? current?.matchId"
-        :map-name="displayMap" :self-team="displaySelfTeam" compact />
+      <MapBriefCard v-else-if="activeDrawer === 'map-brief'" :key="replay ? `replay-${replay.matchId}` : current?.matchId"
+        :map-name="displayMap" :self-team="displaySelfTeam" :hud-active="mapBriefHudActive" :live-layout="mapBriefLayout"
+        :battle="mapBriefHudActive ? battle : null" compact />
       <ThreatDeckCard v-else-if="activeDrawer === 'threat-deck'" :match="current" compact />
     </div>
 

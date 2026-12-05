@@ -2,6 +2,7 @@
 // 输出排位点位布局、三类地形战术锚点（① 侦察眼位 / ② 反斜面防空补给位 / ③ 路网咽喉伏击位）、
 // 同向 2D 简报部署底图网格、点位间机动距离/耗时，以及显式标注「地图边缘估算下界」的各兵种到点下界 ETA。
 import bakedAnchors from "./gnn-anchors.json";
+import type { Snapshot } from "./bindings/Snapshot";
 import type { Team } from "./bindings/Team";
 
 export const TERRAIN_CLASS = {
@@ -63,6 +64,25 @@ export interface EdgeEtaLowerBound {
 
 export type AnchorKind = "recon" | "sam_supply" | "ambush";
 export type PerspectiveSide = Extract<Team, "alpha" | "bravo">;
+export type MapBriefLayout = "matchmaking" | `${1 | 2 | 3 | 4 | 5}v${1 | 2 | 3 | 4 | 5}`;
+
+/** Match the native HUD and camera layout in map_assets.rs. */
+export function inferLiveMapLayout(snapshot: Pick<Snapshot, "replay" | "current"> | null | undefined): MapBriefLayout {
+  const replay = snapshot?.replay;
+  const current = snapshot?.current;
+  const players = replay ? replay.players
+    : current && (current.phase === "deployment" || current.phase === "inBattle")
+      && current.rosterKnown && current.mode !== "ranked" ? current.players : [];
+  let alpha = 0;
+  let bravo = 0;
+  for (const { team } of players) {
+    if (team === "alpha") alpha++;
+    else if (team === "bravo") bravo++;
+    else if (team !== "spectators") return "matchmaking";
+  }
+  return alpha >= 1 && alpha <= 5 && bravo >= 1 && bravo <= 5
+    ? `${alpha}v${bravo}` as MapBriefLayout : "matchmaking";
+}
 
 export function resolveBriefPerspective(
   selfTeam: Team | null | undefined, manualSide: PerspectiveSide | null, flipped: boolean,
@@ -130,7 +150,34 @@ export interface MiniMapGrid {
   cover: number[];
 }
 
+// Team spawn medians from scripts/bake-gnn-anchors.py, in world coordinates.
+const SIDE_SPAWNS: Readonly<Record<string, [[number, number], [number, number]]>> = {
+  "airbase": [[1779.7, -5877.3], [7390.5, -4571.35]],
+  "airport": [[6373.8, -2491.05], [3035.9, -6830.6]],
+  "baltiisk": [[5179.6, -7439.7], [6588.7, -2865.4]],
+  "central-village": [[4016.6, -1203.4], [3556.8, -7903.1]],
+  "chernyakhovsk": [[6201.2, -545.7], [2807.1, -4349.7]],
+  "coal-mountain": [[4804.1, -6904.7], [2937.6, -2097.0]],
+  "coast": [[5571.6, -5970.0], [3576.4, -1034.95]],
+  "dam": [[5086.5, -869.0], [4332.3, -5776.8]],
+  "daugavpils": [[2205.85, -7680.4], [6155.5, -1778.1]],
+  "frontiers": [[3418.8, -1602.1], [6305.3, -7298.6]],
+  "ignalina-powerplant": [[8323.2, -3213.3], [1559.5, -5396.7]],
+  "jelgava": [[1958.15, -6960.65], [6747.75, -7838.9]],
+  "kadaga-military-base": [[2338.7, -6693.2], [6594.1, -2808.1]],
+  "kaliningrad": [[3810.2, -782.8], [4503.7, -5463.3]],
+  "klaipeda": [[2715.7, -2645.6], [9504.3, -4371.0]],
+  "narva": [[3146.7, -2724.9], [2989.3, -7961.7]],
+  "oil-refinery": [[2401.4, -5848.75], [6908.5, -5686.45]],
+  "parnu": [[8631.4, -4497.75], [2944.35, -2771.55]],
+  "river": [[5706.4, -1135.1], [2637.9, -7844.0]],
+  "ruda": [[1380.2, -2120.1], [7121.1, -2148.8]],
+  "suwalki": [[4151.3, -8271.8], [2713.2, -1872.3]],
+  "tallinn-harbour": [[8592.15, -4342.7], [1687.85, -1545.2]],
+};
+
 export interface MapBrief {
+  sideSpawns?: Record<PerspectiveSide, [number, number]>;
   scene: string;
   sizeKm: [number, number];
   bounds: RawMapInfo["bounds"];
@@ -806,20 +853,19 @@ export function buildMapBrief(
   rawHeights?: Int16Array | null,
   coverGrid?: TerrainCoverGrid | null,
   slug = info.scene.toLowerCase().replace(/\s+/g, "-"),
+  layout: MapBriefLayout = "matchmaking",
 ): MapBrief {
-  const layoutIds = info.layouts?.matchmaking?.length
-    ? info.layouts.matchmaking
-    : info.layouts?.["5v5"]?.length
-      ? info.layouts["5v5"]
-      : null;
-  const layoutName = info.layouts?.matchmaking?.length
-    ? "matchmaking（排位布局）"
-    : info.layouts?.["5v5"]?.length
-      ? "5v5"
-      : "全部目标区";
-
+  const selectedLayout = layout !== "matchmaking" || info.layouts?.matchmaking?.length ? layout
+    : info.layouts?.["5v5"]?.length ? "5v5" : null;
+  // For a known live layout, an absent or incomplete UID list cannot give tactical points.
+  const layoutIds = selectedLayout ? info.layouts?.[selectedLayout] ?? [] : null;
   const byUid = new Map(info.objectives.map(o => [o.uid, o]));
-  const selected = layoutIds
+  const unavailable = layout !== "matchmaking" && (!layoutIds?.length || layoutIds.some(uid => !byUid.has(uid)));
+  const layoutName = unavailable ? `${layout}（无点位数据）`
+    : selectedLayout === "matchmaking" ? "matchmaking（排位布局）"
+      : selectedLayout ?? "全部目标区";
+
+  const selected = unavailable ? [] : layoutIds
     ? layoutIds.map(uid => byUid.get(uid)).filter((o): o is RawMapObjective => !!o)
     : info.objectives;
 
@@ -993,10 +1039,12 @@ export function buildMapBrief(
     return a.name.localeCompare(b.name);
   });
 
+  const sideSpawns = Object.hasOwn(SIDE_SPAWNS, slug) ? SIDE_SPAWNS[slug] : undefined;
   const miniMap = buildMiniMapGrid(info.bounds, info.heights, rawHeights, coverGrid, elevRange);
 
   return {
     scene: info.scene,
+    sideSpawns: sideSpawns && { alpha: sideSpawns[0], bravo: sideSpawns[1] },
     sizeKm: [Math.round(info.size[0] / 100) / 10, Math.round(info.size[1] / 100) / 10],
     bounds: info.bounds,
     layoutName,
@@ -1061,29 +1109,30 @@ async function fetchCoverGrid(key: string): Promise<TerrainCoverGrid | null> {
   }
 }
 
-export function loadMapBrief(slug: string, base = "/replay-maps"): Promise<MapBrief> {
+export function loadMapBrief(slug: string, base = "/replay-maps", layout: MapBriefLayout = "matchmaking"): Promise<MapBrief> {
   const root = base.replace(/\/$/, "");
-  const key = `${root}/${slug}`;
+  const path = `${root}/${slug}`;
+  const key = JSON.stringify([path, layout]);
   let pending = cachedBriefs.get(key);
   if (!pending) {
     pending = (async () => {
-      const infoRes = await fetch(`${key}/map.json`);
+      const infoRes = await fetch(`${path}/map.json`);
       if (!infoRes.ok) throw new Error(`地图 ${slug} 数据读取失败 (${infoRes.status})`);
       const info = (await infoRes.json()) as RawMapInfo;
       const [rawHeights, coverGrid] = await Promise.all([
         (async () => {
           if (!info.heights) return null;
           try {
-            const binRes = await fetch(`${key}/terrain-heights.bin`);
+            const binRes = await fetch(`${path}/terrain-heights.bin`);
             if (!binRes.ok) return null;
             return new Int16Array(await binRes.arrayBuffer());
           } catch {
             return null;
           }
         })(),
-        fetchCoverGrid(key),
+        fetchCoverGrid(path),
       ]);
-      return buildMapBrief(info, rawHeights, coverGrid, slug);
+      return buildMapBrief(info, rawHeights, coverGrid, slug, layout);
     })().catch((err) => {
       cachedBriefs.delete(key);
       throw err;

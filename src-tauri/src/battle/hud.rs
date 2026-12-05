@@ -8,11 +8,14 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use super::model::{Reading, SideReading};
+use super::model::{ObjectiveState, Reading, SideReading};
+
+mod compact;
 
 /// 标定分辨率下需要的画面行数（客户区顶部）。
 pub const BASE_ROWS: f32 = 172.0;
 pub const BASE_HEIGHT: f32 = 1600.0;
+const BASE_WIDTH: f32 = 2560.0;
 const BASE_CENTER: f32 = 1280.0;
 
 const GRID_W: usize = 10;
@@ -265,16 +268,16 @@ impl Strip<'_> {
         (text.len() <= 6).then(|| text.parse().ok()).flatten()
     }
 
-    /// 点位标记：青色方块属于蓝方，红色菱形属于红方。返回（蓝方点数，红方点数）。
-    fn zones(&self) -> (u8, u8) {
+    /// 顶栏依次显示青色方块、白色中立标记、红色菱形。图标随数量重排，
+    /// 没有地图点位 ID。此处只返回（蓝方点数，红方点数）。
+    fn zone_counts(&self) -> (u8, u8) {
         let y = self.y(154.0);
         let (min_width, max_width) = (
             (12.0 * self.scale) as i32,
             (22.0 * self.scale).ceil() as i32,
         );
-        let cyan = |(r, g, b): (u8, u8, u8)| r < 90 && g > 215 && b > 215;
-        // HUD 是半透明的：背景暗时红色更深。
-        let red = |(r, g, b): (u8, u8, u8)| r > 200 && g < 140 && b < 160 && r - g > 90;
+        let cyan = |pixel| zone_color(pixel) == Some(ObjectiveState::Ally);
+        let red = |pixel| zone_color(pixel) == Some(ObjectiveState::Enemy);
         let (mut blue_zones, mut red_zones) = (0u8, 0u8);
         let (mut x, end) = (self.x(1000.0), self.x(1560.0));
         while x < end {
@@ -303,6 +306,115 @@ impl Strip<'_> {
             }
         }
         (blue_zones, red_zones)
+    }
+
+    /// Recover counts only from a complete, regularly spaced row. White sky is rejected
+    /// unless the white core has vertical contrast above and below the icon.
+    pub(super) fn objective_counts(&self, reading: Reading) -> Option<[usize; 3]> {
+        self.objective_counts_with(reading, false)
+    }
+
+    fn objective_counts_with(&self, reading: Reading, compact: bool) -> Option<[usize; 3]> {
+        use ObjectiveState::{Ally, Enemy, Neutral};
+
+        let white = |(r, g, b): (u8, u8, u8)| r >= 251 && g >= 251 && b >= 251;
+        let at = |x, y| self.rgb(x, self.y(y));
+        let neutral_at = |x, y| {
+            let pixel = at(x, y);
+            let (above, below) = (at(x, 144.0), at(x, 164.0));
+            if compact {
+                let low = |(r, g, b): (u8, u8, u8)| r.min(g).min(b);
+                let (r, g, b) = pixel;
+                let floor = low(pixel);
+                floor >= 208
+                    && r.max(g).max(b) - floor <= 40
+                    && floor.saturating_sub(low(above).max(low(below))) >= 20
+            } else {
+                white(pixel) && !white(above) && !white(below)
+            }
+        };
+        let colored_at = |x, y| {
+            let pixel = at(x, y);
+            if !compact {
+                return zone_color(pixel);
+            }
+            // The dim-HUD path is deployment-only. Reject colored markers that
+            // could otherwise make a neutral sub-row look like the whole row.
+            let color = compact::marker_color(pixel)?;
+            [144.0, 164.0]
+                .into_iter()
+                .all(|edge| compact::marker_color(at(x, edge)) != Some(color))
+                .then_some(color)
+        };
+        let state = |x| match colored_at(x, 154.0) {
+            Some(color)
+                if colored_at(x, 151.0) == Some(color) && colored_at(x, 157.0) == Some(color) =>
+            {
+                Some(color)
+            }
+            _ if [151.0, 154.0, 157.0].into_iter().all(|y| neutral_at(x, y)) => Some(Neutral),
+            _ => None,
+        };
+        // Measure the full-width run at the center; the off-center samples above are
+        // used only to confirm each run's center (a diamond narrows away from its center).
+        let center_color =
+            |x| colored_at(x, 154.0).or_else(|| neutral_at(x, 154.0).then_some(Neutral));
+        let mut counts = [0; 3];
+        let mut first = None;
+        let mut last = None;
+        let mut previous_group = 0;
+        let (mut x, end) = (self.x(1000.0).max(0), self.x(1560.0).min(self.width as i32));
+        while x < end {
+            let Some(color) = center_color(x) else {
+                x += 1;
+                continue;
+            };
+            let start = x;
+            x += 1;
+            while x < end && center_color(x) == Some(color) {
+                x += 1;
+            }
+            let width = (x - start) as f32 / self.scale;
+            if !(12.0..=22.0).contains(&width) || state((start + x) / 2) != Some(color) {
+                continue;
+            }
+            let center = (start + x) as f32 * 0.5;
+            let group = match color {
+                Ally => 0,
+                Neutral => 1,
+                Enemy => 2,
+            };
+            if group < previous_group
+                || last.is_some_and(|p: f32| {
+                    // The gap at a color-group boundary can be wider than the icon pitch.
+                    let max_gap = if group == previous_group { 30.0 } else { 34.0 };
+                    !(23.0..=max_gap).contains(&((center - p) / self.scale))
+                })
+            {
+                return None;
+            }
+            first.get_or_insert(center);
+            last = Some(center);
+            previous_group = group;
+            counts[color.index()] += 1;
+        }
+        let midpoint = (first? + last?) * 0.5;
+        // Missing one edge marker shifts the apparent center by half a slot (~13 px).
+        (self.height as i32 > self.y(164.0)
+            && (midpoint - self.center_x).abs() <= 9.0 * self.scale
+            && counts[Ally.index()] == usize::from(reading.own.zones)
+            && counts[Enemy.index()] == usize::from(reading.enemy.zones))
+        .then_some(counts)
+    }
+}
+
+fn zone_color((r, g, b): (u8, u8, u8)) -> Option<ObjectiveState> {
+    if r < 90 && g > 215 && b > 215 {
+        Some(ObjectiveState::Ally)
+    } else if r > 200 && g < 140 && b < 160 && r - g > 90 {
+        Some(ObjectiveState::Enemy)
+    } else {
+        None
     }
 }
 
@@ -351,7 +463,7 @@ pub fn read(strip: &Strip<'_>) -> Option<Reading> {
     if seconds > 59 {
         return None;
     }
-    let (blue_zones, red_zones) = strip.zones();
+    let (blue_zones, red_zones) = strip.zone_counts();
     let side = |conquest, destroyed, zones| -> Option<SideReading> {
         let conquest = strip.number(conquest)?;
         let destroyed = strip.number(destroyed)?;
@@ -385,9 +497,59 @@ pub fn read(strip: &Strip<'_>) -> Option<Reading> {
     })
 }
 
+fn width_scale(width: usize, client_height: usize) -> Option<f32> {
+    let aspect = width as f32 / client_height as f32;
+    ((1.74..=1.81).contains(&aspect)).then_some(width as f32 / BASE_WIDTH)
+}
+
+// A 16:9 width-scaled HUD can be ~11% taller than the height-scaled HUD.
+pub(super) const CAPTURE_ROWS: f32 = BASE_ROWS * 1.14;
+
+pub(super) fn read_client(
+    width: usize,
+    rows: usize,
+    client_height: usize,
+    bgra: &[u8],
+) -> Option<(Reading, Option<[usize; 3]>)> {
+    let read_at = |scale| {
+        let strip = Strip {
+            width,
+            height: rows,
+            bgra,
+            center_x: width as f32 * 0.5,
+            scale,
+        };
+        let reading = read(&strip)?;
+        Some((reading, strip.objective_counts(reading)))
+    };
+    let standard = read_at(client_height as f32 / BASE_HEIGHT);
+    if standard.is_some_and(|(_, counts)| counts.is_some()) {
+        return standard;
+    }
+    if let Some(alternate) = width_scale(width, client_height).and_then(read_at)
+        && alternate.1.is_some()
+    {
+        return Some(alternate);
+    }
+    if width == 1024 && client_height == 576 {
+        let strip = Strip {
+            width,
+            height: rows,
+            bgra,
+            center_x: 512.0,
+            scale: 0.4,
+        };
+        if let Some((reading, counts)) = compact::read_deployment(&strip) {
+            return Some((reading, Some(counts)));
+        }
+    }
+    standard
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::battle::model::status;
 
     /// 测试画面：2560×1600 回放截图里 x 1040..1520、y 0..172 的一块，RGB 三字节。
     const FIXTURE_WIDTH: usize = 480;
@@ -403,13 +565,17 @@ mod tests {
 
     fn read_fixture(rgb: &[u8]) -> Option<Reading> {
         let pixels = bgra(rgb);
-        read(&Strip {
+        read(&fixture_strip(&pixels))
+    }
+
+    fn fixture_strip(pixels: &[u8]) -> Strip<'_> {
+        Strip {
             width: FIXTURE_WIDTH,
             height: FIXTURE_HEIGHT,
-            bgra: &pixels,
+            bgra: pixels,
             center_x: BASE_CENTER - FIXTURE_LEFT,
             scale: 1.0,
-        })
+        }
     }
 
     fn side(conquest: i32, destroyed: i32, zones: u8) -> SideReading {
@@ -478,6 +644,189 @@ mod tests {
                 enemy: side(101, 1950, 2),
             })
         );
+    }
+
+    #[test]
+    fn grouped_markers_leave_objective_identity_unresolved() {
+        let mut frame = include_bytes!("../../../fixtures/battle-hud/hud-4206-dark.rgb").to_vec();
+        let reading = read_fixture(&frame).expect("dark HUD");
+        let dark = status(reading);
+        assert_eq!((dark.own.zones, dark.enemy.zones), (1, 2));
+        assert!(dark.objective_states.is_empty());
+        assert_eq!(
+            fixture_strip(&bgra(&frame)).objective_counts(reading),
+            Some([1, 2, 7])
+        );
+
+        // 灰白中立图标在两组之间。遮住这段以后，未知区域也不能当成某个中立点。
+        for y in 146..165 {
+            let row = y * FIXTURE_WIDTH * 3;
+            frame[row + (1174 - 1040) * 3..row + (1360 - 1040) * 3].fill(0);
+        }
+        assert_eq!(read_fixture(&frame), Some(reading));
+        assert_eq!(fixture_strip(&bgra(&frame)).objective_counts(reading), None);
+
+        let end = read_fixture(include_bytes!("../../../fixtures/battle-hud/hud-3011.rgb"))
+            .expect("phase-end HUD");
+        let payload = serde_json::to_value(status(end)).expect("battle event");
+        assert_eq!(payload["phase"], 1);
+        assert_eq!(payload["phaseRemainingSecs"], 11);
+        assert_eq!(payload["phaseRemaining"], 11);
+        assert_eq!(payload["objectiveStates"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn counts_full_rows_in_bright_dark_and_live_fixtures() {
+        let fixtures: [(&[u8], [usize; 3]); 4] = [
+            (
+                include_bytes!("../../../fixtures/battle-hud/hud-3911.rgb"),
+                [4, 4, 2],
+            ),
+            (
+                include_bytes!("../../../fixtures/battle-hud/hud-3439.rgb"),
+                [5, 5, 0],
+            ),
+            (
+                include_bytes!("../../../fixtures/battle-hud/hud-3011.rgb"),
+                [3, 6, 1],
+            ),
+            (
+                include_bytes!("../../../fixtures/battle-hud/hud-live-3635.rgb"),
+                [5, 2, 2],
+            ),
+        ];
+        for (rgb, expected) in fixtures {
+            let pixels = bgra(rgb);
+            let strip = fixture_strip(&pixels);
+            let reading = read(&strip).expect("fixture HUD");
+            assert_eq!(strip.objective_counts(reading), Some(expected));
+        }
+    }
+
+    #[test]
+    fn reads_the_compact_deployment_holdout_and_rejects_missing_or_changed_evidence() {
+        // Exact second JPEG pixels in the timer, score, and marker regions;
+        // the rest of the 126×68 crop is zeroed.
+        let crop =
+            include_bytes!("../../../fixtures/battle-hud/hud-compact-deployment-holdout.rgb");
+        let (width, height, rows, crop_width) = (1024, 576, 68, 126);
+        let mut pixels = vec![0; width * rows * 4];
+        for (y, row) in crop.chunks_exact(crop_width * 3).enumerate() {
+            for (x, p) in row.chunks_exact(3).enumerate() {
+                let at = 4 * (y * width + 449 + x);
+                pixels[at..at + 4].copy_from_slice(&[p[2], p[1], p[0], 255]);
+            }
+        }
+        let read = |pixels: &[u8]| read_client(width, rows, height, pixels);
+        assert_eq!(
+            read(&pixels),
+            Some((
+                Reading {
+                    remaining: 2700,
+                    own: side(0, 0, 0),
+                    enemy: side(0, 0, 0)
+                },
+                Some([0, 0, 9])
+            ))
+        );
+        let (_, counts) = read(&pixels).expect("deployment HUD");
+        let map = crate::battle::ownership::Map::decode(include_bytes!(
+            "../../../public/replay-maps/klaipeda/map.json"
+        ))
+        .expect("bundled map");
+        let counts = counts.expect("complete row");
+        let states = map.resolve(counts, Some("matchmaking"), None);
+        assert_eq!(states.len(), 9);
+        assert!(
+            states
+                .values()
+                .all(|&state| state == ObjectiveState::Neutral)
+        );
+        assert!(map.resolve(counts, Some("1v1"), None).is_empty());
+
+        // A changed timer digit, a stroke across a score zero, same-color boxes,
+        // and a missing marker must each reject the fallback.
+        for (x0, y0, x1, y1, value) in [
+            (520, 2, 527, 11, [80, 80, 80, 255]),
+            (464, 36, 466, 37, [210, 210, 210, 255]),
+            (548, 33, 554, 50, [150, 110, 75, 255]),
+            (509, 59, 515, 65, [90, 90, 90, 255]),
+        ] {
+            let mut altered = pixels.clone();
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let at = 4 * (y * width + x);
+                    altered[at..at + 4].copy_from_slice(&value);
+                }
+            }
+            assert_eq!(read(&altered), None, "mutation at ({x0}, {y0})");
+        }
+    }
+
+    #[test]
+    fn accepts_width_scaled_widescreen_hud_only_with_a_complete_row() {
+        let source = include_bytes!("../../../fixtures/battle-hud/hud-4206-dark.rgb");
+        let (width, height) = (1920, 1080);
+        let scale = width as f32 / BASE_WIDTH;
+        let rows = (BASE_ROWS * scale).ceil() as usize;
+        let mut pixels = vec![0; width * rows * 4];
+        for y in 0..rows {
+            for x in (1040.0 * scale) as usize..(1520.0 * scale) as usize {
+                let old_x = (x as f32 / scale).round() as usize - 1040;
+                let old_y = (y as f32 / scale).round() as usize;
+                let rgb = 3 * (old_y * FIXTURE_WIDTH + old_x);
+                let out = 4 * (y * width + x);
+                pixels[out..out + 4].copy_from_slice(&[
+                    source[rgb + 2],
+                    source[rgb + 1],
+                    source[rgb],
+                    255,
+                ]);
+            }
+        }
+        let (reading, counts) =
+            read_client(width, rows, height, &pixels).expect("width-scaled HUD");
+        assert_eq!(reading, read_fixture(source).expect("original HUD"));
+        assert_eq!(counts, Some([1, 2, 7]));
+        pixels[(146.0 * scale) as usize * width * 4..].fill(0);
+        assert_eq!(read_client(width, rows, height, &pixels), None);
+    }
+
+    #[test]
+    fn uniform_rows_require_visible_markers() {
+        use ObjectiveState::{Ally, Enemy, Neutral};
+
+        let original = include_bytes!("../../../fixtures/battle-hud/hud-4206-dark.rgb");
+        let reading = read_fixture(original).expect("fixture HUD");
+        for (state, rgb) in [
+            (Ally, [0, 255, 255]),
+            (Enemy, [255, 48, 52]),
+            (Neutral, [255; 3]),
+        ] {
+            let mut frame = original.to_vec();
+            for y in 144..165 {
+                for x in 0..FIXTURE_WIDTH {
+                    let at = (y * FIXTURE_WIDTH + x) * 3;
+                    frame[at..at + 3].fill(40);
+                }
+            }
+            let strip = fixture_strip(&bgra(&frame)).objective_counts(reading);
+            assert_eq!(strip, None);
+            for center in [213, 240, 267] {
+                for y in 147..163 {
+                    for x in center - 8..center + 8 {
+                        let at = (y * FIXTURE_WIDTH + x) * 3;
+                        frame[at..at + 3].copy_from_slice(&rgb);
+                    }
+                }
+            }
+            let pixels = bgra(&frame);
+            let strip = fixture_strip(&pixels);
+            let reading = read(&strip).expect("score HUD");
+            let mut expected = [0; 3];
+            expected[state.index()] = 3;
+            assert_eq!(strip.objective_counts(reading), Some(expected));
+        }
     }
 
     #[test]

@@ -12,16 +12,22 @@ import {
   TERRAIN_CLASS,
   type AnchorKind,
   type MapBrief,
+  type MapBriefLayout,
   type MapIndexItem,
   type ObjectiveAnchor,
   type PerspectiveSide,
 } from "./map-brief";
 import { errorText } from "./engine";
+import type { BattleStatus } from "./battle";
 import type { Team } from "./bindings/Team";
+import { buildDynamicHotspots, objectiveOwnership, type DynamicHotspot, type HotspotPhase } from "./dynamic-hotspots";
 
 const props = defineProps<{
   mapName?: string | null;
   selfTeam?: Team | null;
+  hudActive?: boolean;
+  liveLayout?: MapBriefLayout;
+  battle?: BattleStatus | null;
   compact?: boolean;
 }>();
 
@@ -36,9 +42,17 @@ const failure = ref<string | null>(null);
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 
 const sides = { alpha: "Alpha", bravo: "Bravo" } as const;
+const phases = [
+  { phase: 1, label: "第一阶段", remaining: 900 },
+  { phase: 2, label: "第二阶段", remaining: 450 },
+  { phase: 3, label: "第三阶段", remaining: 120 },
+] as const;
+const manualPhase = ref<HotspotPhase>(1);
 const manualSide = ref<PerspectiveSide | null>(null);
 const flipped = ref(false);
-const perspective = computed(() => resolveBriefPerspective(props.selfTeam, manualSide.value, flipped.value));
+const perspective = computed(() => resolveBriefPerspective(
+  isLiveMatchMap.value ? props.selfTeam : null, manualSide.value, flipped.value,
+));
 const priorBadge = computed(() => perspective.value.isEnemy ? "敌方可能眼位·防空" : "高分先验");
 const showPriors = ref(true);
 const selectedObjectiveUid = ref<number | null>(null);
@@ -50,6 +64,47 @@ const visibleKinds = ref<Record<AnchorKind, boolean>>({
 });
 
 const isLiveMatchMap = computed(() => matchedSlug.value != null && selectedSlug.value === matchedSlug.value);
+const useLivePhase = computed(() => isLiveMatchMap.value && !!props.hudActive);
+const liveBattle = computed(() => useLivePhase.value ? props.battle : null);
+const selectedLayout = computed(() => useLivePhase.value ? props.liveLayout ?? "matchmaking" : "matchmaking");
+const showDynamic = ref(true);
+const knownTeam = computed(() => props.selfTeam === "alpha" || props.selfTeam === "bravo");
+const ownership = computed(() => brief.value && knownTeam.value
+  ? objectiveOwnership(brief.value, liveBattle.value, perspective.value.isEnemy) : {});
+const dynamicHotspots = computed(() => {
+  const b = brief.value;
+  if (!b) return [];
+  const battle = liveBattle.value;
+  const preview = useLivePhase.value ? undefined : phases.find(p => p.phase === manualPhase.value);
+  const phase = battle?.phase ?? preview?.phase ?? 1;
+  const { perspectiveSide, isEnemy } = perspective.value;
+  const own = knownTeam.value ? (isEnemy ? battle?.enemy : battle?.own) : undefined;
+  const enemy = knownTeam.value ? (isEnemy ? battle?.own : battle?.enemy) : undefined;
+  return buildDynamicHotspots({
+    brief: b, phase, phaseRemainingSecs: battle?.phaseRemainingSecs ?? preview?.remaining ?? null,
+    perspectiveSide, enemySide: perspectiveSide === "alpha" ? "bravo" : "alpha",
+    objectiveStates: preview ? Object.fromEntries(b.objectives.map(o => [o.uid, "neutral"])) : ownership.value,
+    ownConquest: own?.conquest, enemyConquest: enemy?.conquest,
+    ownZones: own?.zones, enemyZones: enemy?.zones,
+  }).filter(h => {
+    const filter = h.kind === "enemy_recon" || h.kind === "own_recon" ? "recon" : "sam_supply";
+    return (h.kind === "capture_priority" || visibleKinds.value[filter]) &&
+      (selectedObjectiveUid.value == null || selectedObjectiveUid.value === h.objectiveUid);
+  });
+});
+const dynamicBadges = { own_recon: "侦", own_aa: "防", enemy_recon: "疑侦", enemy_aa: "疑防", capture_priority: "占" };
+
+function hotspotTitle(h: DynamicHotspot) {
+  const name = brief.value?.objectives.find(o => o.uid === h.objectiveUid)?.name;
+  const eta = h.etaSecs == null ? undefined : `约 ${h.etaSecs}s`;
+  const swing = h.starSwing == null || h.starSwing === 1 ? undefined : `预计净增 ${h.starSwing} 星`;
+  return [h.label, h.kind === "capture_priority" ? name : undefined, h.tag, eta, swing].filter(Boolean).join(" · ");
+}
+
+function hotspotStyle(x: number, z: number) {
+  const { xmin, xmax, zmin, zmax } = brief.value!.bounds;
+  return { left: `${100 * (x - xmin) / (xmax - xmin)}%`, top: `${100 * (z - zmin) / (zmax - zmin)}%` };
+}
 
 const displayedAnchors = computed<ObjectiveAnchor[]>(() => {
   const b = brief.value;
@@ -65,6 +120,17 @@ const displayedAnchors = computed<ObjectiveAnchor[]>(() => {
 function selectSide(side: PerspectiveSide | null) {
   manualSide.value = side;
   flipped.value = false;
+}
+
+function toggleEnemyView() {
+  const currentSide = isLiveMatchMap.value ? props.selfTeam : null;
+  if (currentSide === "alpha" || currentSide === "bravo") {
+    const wasEnemy = perspective.value.isEnemy;
+    manualSide.value = null;
+    flipped.value = !wasEnemy;
+  } else {
+    flipped.value = !flipped.value;
+  }
 }
 
 function pinTitle(anchor: ObjectiveAnchor) {
@@ -161,7 +227,7 @@ function drawMiniMap() {
   ctx.putImageData(img, 0, 0);
 }
 
-async function loadSelected(slug: string) {
+async function loadSelected(slug: string, layout: MapBriefLayout, isCurrent: () => boolean) {
   brief.value = null;
   selectedObjectiveUid.value = null;
   selectedAnchorId.value = null;
@@ -169,12 +235,12 @@ async function loadSelected(slug: string) {
   failure.value = null;
   if (!slug) return;
   try {
-    const loaded = await loadMapBrief(slug, mapsBase);
-    if (slug === selectedSlug.value) brief.value = loaded;
+    const loaded = await loadMapBrief(slug, mapsBase, layout);
+    if (isCurrent()) brief.value = loaded;
   } catch (error) {
-    if (slug === selectedSlug.value) failure.value = errorText(error);
+    if (isCurrent()) failure.value = errorText(error);
   } finally {
-    if (slug === selectedSlug.value) loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 }
 
@@ -212,8 +278,10 @@ watch(() => props.mapName, () => {
   manualOverride.value = false;
   syncFromProp(true);
 });
-watch(selectedSlug, (slug) => {
-  void loadSelected(slug);
+watch([selectedSlug, selectedLayout], ([slug, layout], _, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
+  void loadSelected(slug, layout, () => current);
 });
 watch(() => perspective.value.perspectiveSide, () => { selectedAnchorId.value = null; });
 watch([brief, canvasRef], drawMiniMap, { flush: "post" });
@@ -250,9 +318,27 @@ watch([brief, canvasRef], drawMiniMap, { flush: "post" });
           :class="{ active: perspective.perspectiveSide === side }"
           :aria-pressed="perspective.perspectiveSide === side" @click="selectSide(side)">{{ name }}</button>
         <button type="button" class="f-pill enemy-view" :class="{ active: perspective.isEnemy }"
-          :aria-pressed="perspective.isEnemy" @click="flipped = !flipped">敌方视角</button>
-        <span v-if="selfTeam === 'alpha' || selfTeam === 'bravo'" class="meta">本局我方 {{ sides[selfTeam] }}</span>
+          :aria-pressed="perspective.isEnemy" @click="toggleEnemyView">敌方视角</button>
+        <span v-if="isLiveMatchMap && (selfTeam === 'alpha' || selfTeam === 'bravo')" class="meta">本局我方 {{ sides[selfTeam] }}</span>
         <span v-else class="meta">我方阵营未知</span>
+      </div>
+      <div class="perspective-bar" role="group" aria-label="战术阶段">
+        <button type="button" class="f-pill" :class="{ active: showDynamic }" :aria-pressed="showDynamic"
+          @click="showDynamic = true">阶段建议</button>
+        <button type="button" class="f-pill" :class="{ active: !showDynamic }" :aria-pressed="!showDynamic"
+          @click="showDynamic = false">固定点位</button>
+        <template v-if="showDynamic">
+          <span v-if="useLivePhase" class="meta">
+            {{ liveBattle ? `自动 · 第 ${liveBattle.phase} 阶段 · 剩余 ${formatEta(liveBattle.phaseRemainingSecs)}` : "等待战况 HUD · 开局预览" }}
+            <template v-if="liveBattle && brief.objectives.some(o => !ownership[o.uid])"> · 部分点位归属待确认</template>
+          </span>
+          <template v-else>
+            <button v-for="{ phase, label } in phases" :key="phase" type="button" class="f-pill"
+              :class="{ active: manualPhase === phase }" :aria-pressed="manualPhase === phase"
+              @click="manualPhase = phase">{{ label }}</button>
+            <span class="meta">全中立预演 · 剩余 {{ formatEta(phases.find(p => p.phase === manualPhase)?.remaining ?? 900) }}</span>
+          </template>
+        </template>
       </div>
 
       <!-- 同向 2D 简报部署底图 + 三类编号战术锚点（① 侦察眼位 / ② 反斜面防空补给 / ③ 路网咽喉伏击） -->
@@ -261,18 +347,19 @@ watch([brief, canvasRef], drawMiniMap, { flush: "post" });
           <div class="minimap-bar">
             <span class="compass">N ↑ 同向简报图</span>
             <div class="kind-toggles">
-              <button type="button" class="k-btn prior-layer" :class="{ off: !showPriors, enemy: perspective.isEnemy }"
+              <button v-if="!showDynamic" type="button" class="k-btn prior-layer" :class="{ off: !showPriors, enemy: perspective.isEnemy }"
                 :aria-pressed="showPriors" title="显示或隐藏高分对局的侦察与防空落位先验" @click="showPriors = !showPriors">{{ priorBadge }}</button>
               <button type="button" class="k-btn recon" :class="{ off: !visibleKinds.recon }" @click="toggleKind('recon')">① 侦察</button>
               <button type="button" class="k-btn sam" :class="{ off: !visibleKinds.sam_supply }" @click="toggleKind('sam_supply')">② 防空/补给</button>
-              <button type="button" class="k-btn ambush" :class="{ off: !visibleKinds.ambush }" @click="toggleKind('ambush')">③ 伏击</button>
+              <button v-if="!showDynamic" type="button" class="k-btn ambush" :class="{ off: !visibleKinds.ambush }" @click="toggleKind('ambush')">③ 伏击</button>
             </div>
           </div>
 
           <div class="minimap-stage" :style="{ aspectRatio: `${brief.sizeKm[0]} / ${brief.sizeKm[1]}` }">
             <canvas ref="canvasRef" class="minimap-canvas" />
             <svg class="minimap-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
-              <g v-for="o in brief.objectives" :key="o.uid" class="svg-obj" :class="{ selected: selectedObjectiveUid === o.uid }" @click="selectObjective(o.uid)">
+              <g v-for="o in brief.objectives" :key="o.uid" class="svg-obj"
+                :class="[showDynamic ? ownership[o.uid] : undefined, { selected: selectedObjectiveUid === o.uid }]" @click="selectObjective(o.uid)">
                 <polygon
                   v-if="o.outlineNorm.length >= 3"
                   :points="outlinePointsAttr(o.outlineNorm)"
@@ -292,8 +379,12 @@ watch([brief, canvasRef], drawMiniMap, { flush: "post" });
               :title="`点击仅看 ${o.name} 周边 3 类战术点位`"
               @click="selectObjective(o.uid)"
             >{{ o.name }}</button>
+            <span v-for="h in showDynamic ? dynamicHotspots : []" :key="h.id" class="anchor-pin hotspot"
+              :class="h.kind" :style="hotspotStyle(h.x, h.z)" :title="hotspotTitle(h)">
+              {{ dynamicBadges[h.kind] }}
+            </span>
             <button
-              v-for="a in displayedAnchors"
+              v-for="a in showDynamic ? [] : displayedAnchors"
               :key="a.id"
               type="button"
               class="anchor-pin"
@@ -317,7 +408,15 @@ watch([brief, canvasRef], drawMiniMap, { flush: "post" });
           </div>
         </div>
 
-        <div class="anchor-inspector">
+        <div v-if="showDynamic" class="anchor-inspector">
+          <ul v-if="dynamicHotspots.length" class="anchor-list hotspot-list">
+            <li v-for="h in dynamicHotspots" :key="h.id">
+              {{ hotspotTitle(h) }}
+            </li>
+          </ul>
+          <p v-else class="hint">当前条件下无可显示的阶段建议</p>
+        </div>
+        <div v-else class="anchor-inspector">
           <div v-if="activeAnchor" class="anchor-detail" :class="activeAnchor.kind">
             <div class="ad-head">
               <span class="ad-badge" :class="activeAnchor.kind">{{ activeAnchor.badge }} {{ activeAnchor.label }}</span>
@@ -567,6 +666,14 @@ watch([brief, canvasRef], drawMiniMap, { flush: "post" });
 .anchor-pin.recon { background: var(--bax-good); color: #0b1116; }
 .anchor-pin.sam_supply { background: var(--bax-accent); color: var(--bax-on-accent); }
 .anchor-pin.ambush { background: var(--bax-warn); color: #111; }
+.anchor-pin.hotspot { width: auto; min-width: 16px; padding: 0 2px; cursor: default; }
+.anchor-pin.enemy_recon, .anchor-pin.enemy_aa { background: var(--bax-surface); color: var(--bax-foe); border-color: var(--bax-foe); }
+.anchor-pin.own_recon { background: var(--bax-good); color: #0b1116; }
+.anchor-pin.own_aa { background: var(--bax-accent); color: var(--bax-on-accent); }
+.anchor-pin.capture_priority { background: var(--bax-warn); color: #111; margin-top: -13px; }
+.svg-obj.ally .obj-poly { stroke: var(--bax-good); }
+.svg-obj.enemy .obj-poly { stroke: var(--bax-foe); }
+.hotspot-list { margin: 0; padding: 0; list-style: none; font-size: 11px; }
 .anchor-pin.prior { border-radius: 3px; background: var(--bax-surface); color: var(--bax-accent-text); z-index: 4; }
 .anchor-pin.prior.enemy { color: var(--bax-foe); border-color: var(--bax-foe); }
 .anchor-pin.active {
