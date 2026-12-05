@@ -2,7 +2,10 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::time::Instant;
@@ -72,16 +75,45 @@ struct SharedRequests {
     cache: HashMap<String, upstream::CacheSlot>,
 }
 
-/// BATrace 客户端。克隆的代价很低，内部共用同一个连接池。
+/// BATrace 客户端。克隆的代价很低，内部共用同一个连接池与代理模式，热切换代理后所有后台任务立即生效。
 #[derive(Debug, Clone)]
 pub struct BatraceClient {
-    http: reqwest::Client,
+    http: Arc<RwLock<reqwest::Client>>,
+    use_system_proxy: Arc<AtomicBool>,
+    client_name: String,
+    client_version: String,
     shared: Arc<Mutex<SharedRequests>>,
     base_url: String,
     player_info_timeout: Duration,
     upstream: Option<UpstreamConfig>,
     timeout: Duration,
     checks: upstream::CheckCache,
+}
+
+fn build_http_client(
+    client_name: &str,
+    client_version: &str,
+    timeout: Duration,
+    use_system_proxy: bool,
+) -> Result<reqwest::Client, ApiError> {
+    let mut headers = HeaderMap::new();
+    headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+    headers.insert(
+        "X-Client",
+        HeaderValue::from_str(client_name)
+            .map_err(|_| ApiError::Config("应用标识含有非法字符".to_owned()))?,
+    );
+    let mut builder = reqwest::Client::builder()
+        .user_agent(format!("{client_name}/{client_version} (+local tool)"))
+        .default_headers(headers)
+        .timeout(timeout)
+        .connect_timeout(timeout.min(Duration::from_secs(10)));
+    if !use_system_proxy {
+        builder = builder.no_proxy();
+    }
+    builder
+        .build()
+        .map_err(|err| ApiError::Config(err.to_string()))
 }
 
 impl BatraceClient {
@@ -93,29 +125,17 @@ impl BatraceClient {
         if !(base_url.starts_with("https://") || base_url.starts_with("http://")) {
             return Err(ApiError::Config(format!("地址不合法：{base_url}")));
         }
-        let mut headers = HeaderMap::new();
-        headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
-        headers.insert(
-            "X-Client",
-            HeaderValue::from_str(&config.client_name)
-                .map_err(|_| ApiError::Config("应用标识含有非法字符".to_owned()))?,
-        );
-        let mut builder = reqwest::Client::builder()
-            .user_agent(format!(
-                "{}/{} (+local tool)",
-                config.client_name, config.client_version
-            ))
-            .default_headers(headers)
-            .timeout(config.timeout)
-            .connect_timeout(config.timeout.min(Duration::from_secs(10)));
-        if !config.use_system_proxy {
-            builder = builder.no_proxy();
-        }
-        let http = builder
-            .build()
-            .map_err(|err| ApiError::Config(err.to_string()))?;
+        let http = build_http_client(
+            &config.client_name,
+            &config.client_version,
+            config.timeout,
+            config.use_system_proxy,
+        )?;
         Ok(BatraceClient {
-            http,
+            http: Arc::new(RwLock::new(http)),
+            use_system_proxy: Arc::new(AtomicBool::new(config.use_system_proxy)),
+            client_name: config.client_name,
+            client_version: config.client_version,
             shared: Arc::new(Mutex::new(SharedRequests::default())),
             base_url,
             player_info_timeout: config.player_info_timeout,
@@ -123,6 +143,39 @@ impl BatraceClient {
             timeout: config.timeout,
             checks: Arc::new(tokio::sync::Mutex::new(None)),
         })
+    }
+
+    pub(super) fn http(&self) -> reqwest::Client {
+        self.http.read().expect("http client").clone()
+    }
+
+    pub fn use_system_proxy(&self) -> bool {
+        self.use_system_proxy.load(Ordering::Relaxed)
+    }
+
+    /// 立即重建底层 HTTP 连接池并切换系统代理模式，同步清空退避冷却与 30 秒数据源检查缓存。
+    pub async fn set_use_system_proxy(&self, enabled: bool) -> Result<(), ApiError> {
+        let next = build_http_client(
+            &self.client_name,
+            &self.client_version,
+            self.timeout,
+            enabled,
+        )?;
+        *self.http.write().expect("http client") = next;
+        self.use_system_proxy.store(enabled, Ordering::SeqCst);
+        self.shared.lock().expect("request state").cooldowns.clear();
+        *self.checks.lock().await = None;
+        tracing::info!(use_system_proxy = enabled, "已切换数据源系统代理设置");
+        Ok(())
+    }
+
+    /// 格式化展示给用户的请求错误：未开系统代理且超时时补充代理引导提示。
+    pub fn format_error(&self, err: &ApiError) -> String {
+        if matches!(err, ApiError::Timeout) && !self.use_system_proxy() {
+            "请求超时（若使用代理软件，请在「设置 → 数据源」开启「使用系统代理」）".to_owned()
+        } else {
+            err.to_string()
+        }
     }
 
     /// 玩家资料、累计统计和近期比赛 ID。站点没有这名玩家时返回 [`ApiError::NotFound`]。

@@ -4,6 +4,7 @@ import { computed, nextTick, ref } from "vue";
 import { useAppStatus, useSnapshot } from "../shared/engine";
 import { errorNames } from "../shared/format";
 import { logStatus } from "../shared/match-presentation";
+import { useSetting } from "../shared/settings";
 import { useSkin } from "../shared/skin";
 import HistoryPanel from "./HistoryPanel.vue";
 import MatchPanel from "./MatchPanel.vue";
@@ -14,6 +15,7 @@ import SettingsPanel from "./SettingsPanel.vue";
 
 const snapshot = useSnapshot();
 const appStatus = useAppStatus();
+const dataSources = useSetting(snapshot, "ui.dataSources");
 useSkin(snapshot);
 const dismissedVersion = ref<string | null>(null);
 const updateVersion = computed(() => {
@@ -49,7 +51,12 @@ const apiLine = computed(() => {
   const api = snapshot.value?.api;
   if (!api) return "";
   if (api.inFlight + api.queued > 0) return `正在查询 ${api.inFlight + api.queued} 人`;
-  if (api.lastError) return `上次查询失败：${errorNames[api.lastError.kind]}`;
+  if (api.lastError) {
+    if (api.lastError.kind === "timeout" && !dataSources.value.useSystemProxy) {
+      return "上次查询失败：超时（可在「设置 → 数据源」开启系统代理）";
+    }
+    return `上次查询失败：${errorNames[api.lastError.kind]}`;
+  }
   return "";
 });
 </script>

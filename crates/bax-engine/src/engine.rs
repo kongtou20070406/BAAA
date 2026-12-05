@@ -155,6 +155,15 @@ pub struct Engine {
     clock: Arc<dyn Clock>,
 }
 
+/// 数据源设置键（与前端 `src/shared/settings.ts` 的 `"ui.dataSources"` 一致）。
+pub const DATA_SOURCES_UI_KEY: &str = "ui.dataSources";
+
+fn saved_use_system_proxy(ui: &BTreeMap<String, serde_json::Value>) -> Option<bool> {
+    ui.get(DATA_SOURCES_UI_KEY)
+        .and_then(|v| v.get("useSystemProxy"))
+        .and_then(serde_json::Value::as_bool)
+}
+
 impl Engine {
     pub async fn check_data_sources(&self) -> Vec<bax_batrace::client::SourceCheck> {
         self.client.check_sources().await
@@ -172,7 +181,7 @@ impl Engine {
             .search_players(query)
             .await
             .map(|response| response.data)
-            .map_err(|error| CommandError::Rejected(error.to_string()))
+            .map_err(|error| CommandError::Rejected(self.client.format_error(&error)))
     }
 
     /// 保存已打开的搜索结果，即使后续 STB 刷新失败也能从本地重试。
@@ -227,7 +236,6 @@ impl Engine {
         })?;
         let store_path = config.store_path.clone();
         let log_zone = config.log_zone;
-        let client = BatraceClient::new(config.api.clone())?;
 
         let saved_source = store.setting::<LogSource>(LOG_DIR_KEY).ok().flatten();
         let log_dir_source = match (&config.log_dir, &saved_source) {
@@ -243,6 +251,12 @@ impl Engine {
         let self_hint = remembered_self(&store);
         let rules = saved_rules(&store);
         let ui = saved_ui_settings(&store);
+
+        let mut api_config = config.api.clone();
+        if let Some(use_proxy) = saved_use_system_proxy(&ui) {
+            api_config.use_system_proxy = use_proxy;
+        }
+        let client = BatraceClient::new(api_config)?;
 
         let config_store = config.store_path.clone();
         let (snapshot_tx, snapshots) = watch::channel(Arc::new(Snapshot::initial()));
@@ -400,14 +414,24 @@ impl Engine {
         key: impl Into<String>,
         value: serde_json::Value,
     ) -> Result<(), CommandError> {
+        let key = key.into();
+        let proxy_update = (key == DATA_SOURCES_UI_KEY).then(|| {
+            value
+                .get("useSystemProxy")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        });
         let (done, wait) = oneshot::channel();
-        self.send(Command::SetUiSetting {
-            key: key.into(),
-            value,
-            done,
-        })
-        .await?;
-        reply(wait).await
+        self.send(Command::SetUiSetting { key, value, done })
+            .await?;
+        reply(wait).await?;
+        if let Some(enabled) = proxy_update {
+            self.client
+                .set_use_system_proxy(enabled)
+                .await
+                .map_err(|err| CommandError::Rejected(err.to_string()))?;
+        }
+        Ok(())
     }
 
     /// 一名玩家的完整档案；长期库里没有这名玩家时为 `None`。

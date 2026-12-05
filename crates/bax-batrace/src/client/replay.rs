@@ -40,7 +40,7 @@ impl BatraceClient {
         {
             Ok(result) => Ok(Some(result.data)),
             Err(crate::ApiError::NotFound) => Ok(None),
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(self.format_error(&error)),
         }
     }
 
@@ -57,7 +57,7 @@ impl BatraceClient {
             .await
             .map_err(|err| match err {
                 crate::ApiError::NotFound => "官方暂未提供本场回放".to_owned(),
-                _ => format!("查询回放失败：{err}"),
+                _ => format!("查询回放失败：{}", self.format_error(&err)),
             })?
             .data;
         if summary.id != id {
@@ -96,13 +96,13 @@ impl BatraceClient {
         output: &mut (impl AsyncWrite + Unpin),
     ) -> Result<(), String> {
         let mut response = self
-            .http
+            .http()
             .get(url)
             .header(ACCEPT, "application/zip")
             .timeout(Duration::from_secs(180))
             .send()
             .await
-            .map_err(|e| transport_error(e).to_string())?;
+            .map_err(|e| self.format_error(&transport_error(e)))?;
         if !response.status().is_success() {
             return Err(format!(
                 "回放文件下载失败：{}",

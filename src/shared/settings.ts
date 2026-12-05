@@ -74,6 +74,11 @@ export interface ComplianceSettings {
   arGroundOverlay: boolean;
 }
 
+export interface DataSourceSettings {
+  /** 是否走系统代理访问 STB / BATrace 数据源（直连海外超时时开启，立即生效） */
+  useSystemProxy: boolean;
+}
+
 export interface ByokAdvisorSettings {
   /** 是否启用外部 BYOK 大模型生成首波出兵单（默认关闭，关闭时走 100% 本地规则引擎） */
   enabled: boolean;
@@ -96,6 +101,7 @@ interface Settings {
   "ui.alerts": AlertSettings;
   "ui.hotkeys": Hotkeys;
   "ui.diag": DiagSettings;
+  "ui.dataSources": DataSourceSettings;
   "ui.compliance": ComplianceSettings;
   "ui.byokAdvisor": ByokAdvisorSettings;
 }
@@ -119,6 +125,7 @@ export const defaults: Settings = {
     triggerRadarPacer: "Ctrl+Alt+R",
   },
   "ui.diag": { level: "standard" },
+  "ui.dataSources": { useSystemProxy: false },
   "ui.compliance": {
     l0OfflineTools: true,
     l1OwnHudAdjutant: false,

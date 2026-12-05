@@ -223,7 +223,7 @@ impl BatraceClient {
                     .checked_duration_since(Instant::now())
                     .ok_or(ApiError::Timeout)?;
                 let response = self
-                    .http
+                    .http()
                     .get(&url)
                     .timeout(remaining)
                     .send()
@@ -486,8 +486,9 @@ impl BatraceClient {
             );
         }
         let mut jobs = tokio::task::JoinSet::new();
+        let using_proxy = self.use_system_proxy();
         for (index, (name, url, kind)) in targets.into_iter().enumerate() {
-            let http = self.http.clone();
+            let http = self.http();
             jobs.spawn(async move {
                 let started = Instant::now();
                 let result = async {
@@ -537,6 +538,10 @@ impl BatraceClient {
                                 "样本战报不存在或已过期，服务状态未确认".into()
                             }
                             Err(ApiError::NotFound) => "接口返回 HTTP 404，未通过样本检查".into(),
+                            Err(ApiError::Timeout) if !using_proxy => {
+                                "请求超时（若使用代理软件，请在「设置 → 数据源」开启「使用系统代理」）"
+                                    .into()
+                            }
                             Err(e) => e.to_string(),
                         },
                         latency_ms: started.elapsed().as_millis() as u64,

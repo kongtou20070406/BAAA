@@ -222,7 +222,7 @@ impl ReportWorker {
                 let (counted, next) = retry_plan(schedule, &item, now, &err);
                 let reason = match (&err, next) {
                     (ApiError::NotFound, None) if unplayed => UNPLAYED_GAVE_UP.to_owned(),
-                    _ => err.to_string(),
+                    _ => self.client.format_error(&err),
                 };
                 if let Err(store_err) = self
                     .store

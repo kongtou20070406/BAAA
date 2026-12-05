@@ -537,3 +537,38 @@ async fn rate_limit_cooldown_is_shared_with_authoritative_lookups() {
         1
     );
 }
+
+#[tokio::test]
+async fn system_proxy_toggle_propagates_to_clones_and_guides_timeout_errors() {
+    let server = MockServer::start().await;
+    let client = client(&server);
+    let cloned = client.clone();
+
+    assert!(!client.use_system_proxy());
+    assert!(!cloned.use_system_proxy());
+    let timeout_msg = client.format_error(&ApiError::Timeout);
+    assert!(
+        timeout_msg.contains("使用系统代理"),
+        "未开系统代理的超时提示应引导用户开启开关：{timeout_msg}"
+    );
+
+    // 切换系统代理后，所有共享克隆句柄立即同步，并清空冷却与超时引导文案
+    client
+        .set_use_system_proxy(true)
+        .await
+        .expect("开启系统代理");
+    assert!(client.use_system_proxy());
+    assert!(cloned.use_system_proxy());
+    assert_eq!(client.format_error(&ApiError::Timeout), "请求超时");
+
+    client
+        .set_use_system_proxy(false)
+        .await
+        .expect("关闭系统代理");
+    assert!(!cloned.use_system_proxy());
+    assert!(
+        cloned
+            .format_error(&ApiError::Timeout)
+            .contains("使用系统代理")
+    );
+}

@@ -38,6 +38,17 @@ async function checkSources() {
 }
 const snapshot = useSnapshot();
 const status = useAppStatus();
+const dataSources = useSetting(snapshot, "ui.dataSources");
+async function changeSystemProxy(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const useSystemProxy = input.checked;
+  sourceChecks.value = null;
+  sourcesError.value = "";
+  await run(
+    () => saveSetting(dataSources.value, "ui.dataSources", { useSystemProxy }),
+    useSystemProxy ? "已开启系统代理（立即生效）" : "已关闭系统代理（立即生效）",
+  );
+}
 const gameLifecycle = useSetting(snapshot, "ui.gameLifecycle");
 const gameAutostart = ref(false);
 const autostartBusy = ref(true);
@@ -334,6 +345,16 @@ async function exportDiag() {
     <h2 id="sources-heading">数据源</h2>
     <p>玩家资料、近期比赛和战报来自 STB。BATrace 提供社区标记、昵称搜索和单位目录。</p>
     <p class="hint">优先复用缓存。服务异常时暂停重试，已保存的资料与战报仍可查看。</p>
+    <label class="row">
+      <input
+        type="checkbox"
+        :checked="dataSources.useSystemProxy"
+        :disabled="!snapshot || sourcesBusy"
+        @change="changeSystemProxy"
+      />
+      使用系统代理（直连海外数据源超时时开启）
+    </label>
+    <p class="hint">切换后立即重建连接并清空超时冷却，无需重启软件，可直接点击下方按钮重测。</p>
     <button :disabled="sourcesBusy" @click="checkSources">{{ sourcesBusy ? "正在查询…" : "查询数据源状态" }}</button>
     <p v-if="!sourceChecks && !sourcesBusy" class="hint">尚未查询。手动检查会请求少量公开样本，结果保留 30 秒。</p>
     <p v-if="sourcesBusy" role="status">正在分别检查各接口，通常需要几秒钟…</p>
