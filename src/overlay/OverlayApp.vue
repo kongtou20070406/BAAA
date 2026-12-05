@@ -362,6 +362,35 @@ function speakAdjutantCue(text: string) {
     // 语音引擎不可用时静默跳过
   }
 }
+const airBox = ref<HTMLElement | null>(null);
+const tacticalBox = ref<HTMLElement | null>(null);
+const drawerBox = ref<HTMLElement | null>(null);
+
+// 局内战术辅助抽屉 + 被动防 SEAD 雷达节拍器 + 手动快捷冷却芯片（100% EAC 安全）
+type TacticalDrawer = "unit-lookup" | "map-brief" | "threat-deck";
+const activeDrawer = ref<TacticalDrawer | null>(null);
+const tacticalBarOpen = ref(false);
+const radarPacer = ref(createRadarPacer());
+const manualTimers = ref<ManualCooldownTimer[]>([]);
+const radarPacerView = computed(() => evaluateRadarPacer(radarPacer.value, now.value));
+const tacticalStripShown = computed(() =>
+  !hudCover.value || tacticalBarOpen.value || activeDrawer.value != null || radarPacer.value.active || manualTimers.value.length > 0,
+);
+const hotkeyErrors = computed(() => status.value?.hotkeyErrors ?? []);
+
+function syncInputFocus(drawer: TacticalDrawer | null) {
+  // 仅在需要键盘输入的兵种速查抽屉激活时临时请求可逆焦点；关闭抽屉立刻归还焦点给游戏
+  void commands.setOverlayInputFocus(drawer === "unit-lookup").catch(() => {});
+}
+function toggleDrawer(which: TacticalDrawer) {
+  activeDrawer.value = activeDrawer.value === which ? null : which;
+  syncInputFocus(activeDrawer.value);
+}
+function closeDrawer() {
+  if (activeDrawer.value == null) return;
+  activeDrawer.value = null;
+  syncInputFocus(null);
+}
 
 watch([now, current, battle, airStatus, compliance], () => {
   const m = current.value;
@@ -395,35 +424,6 @@ watch([now, current, battle, airStatus, compliance], () => {
     void nextTick().then(relayout);
   }
 }, { immediate: true });
-const airBox = ref<HTMLElement | null>(null);
-const tacticalBox = ref<HTMLElement | null>(null);
-const drawerBox = ref<HTMLElement | null>(null);
-
-// 局内战术辅助抽屉 + 被动防 SEAD 雷达节拍器 + 手动快捷冷却芯片（100% EAC 安全）
-type TacticalDrawer = "unit-lookup" | "map-brief" | "threat-deck";
-const activeDrawer = ref<TacticalDrawer | null>(null);
-const tacticalBarOpen = ref(false);
-const radarPacer = ref(createRadarPacer());
-const manualTimers = ref<ManualCooldownTimer[]>([]);
-const radarPacerView = computed(() => evaluateRadarPacer(radarPacer.value, now.value));
-const tacticalStripShown = computed(() =>
-  !hudCover.value || tacticalBarOpen.value || activeDrawer.value != null || radarPacer.value.active || manualTimers.value.length > 0,
-);
-const hotkeyErrors = computed(() => status.value?.hotkeyErrors ?? []);
-
-function syncInputFocus(drawer: TacticalDrawer | null) {
-  // 仅在需要键盘输入的兵种速查抽屉激活时临时请求可逆焦点；关闭抽屉立刻归还焦点给游戏
-  void commands.setOverlayInputFocus(drawer === "unit-lookup").catch(() => {});
-}
-function toggleDrawer(which: TacticalDrawer) {
-  activeDrawer.value = activeDrawer.value === which ? null : which;
-  syncInputFocus(activeDrawer.value);
-}
-function closeDrawer() {
-  if (activeDrawer.value == null) return;
-  activeDrawer.value = null;
-  syncInputFocus(null);
-}
 function handleRadarPacerToggle() {
   radarPacer.value = toggleRadarPacer(radarPacer.value, Date.now());
 }
