@@ -50,20 +50,23 @@ export const modelSpecs: Record<ModelKind, ModelSpec> = {
   ifv: { kind: "ifv", label: "步战", cue: "倾斜首上装甲，小炮塔一侧是光学瞄具，另一侧是亮色导弹箱", parts: ["车体与首上装甲", "小炮塔", "短炮", "光学瞄具", "导弹箱"], airborne: false, screenPx: 21, minWorld: 8.5 },
   transport: { kind: "transport", label: "运输", cue: "前置驾驶室加一节篷布货厢，没有武器", parts: ["底盘", "驾驶室", "篷布货厢"], airborne: false, screenPx: 21, minWorld: 8 },
   supply: { kind: "supply", label: "补给", cue: "前置驾驶室，后面堆着三只亮色货箱", parts: ["底盘", "驾驶室", "下层货箱 ×2", "上层货箱"], airborne: false, screenPx: 21, minWorld: 8 },
-  airDefense: { kind: "airDefense", label: "远程防空", cue: "两枚亮色导弹陡峭地斜指天空，车尾立雷达板", parts: ["车体", "转台", "双联导弹", "雷达板"], airborne: false, screenPx: 23, minWorld: 9.5 },
-  artillery: { kind: "artillery", label: "火炮", cue: "后置大方炮塔，长炮管低角度扬起越过车首", parts: ["车体", "后置炮塔", "扬起的炮管"], airborne: false, screenPx: 25, minWorld: 11 },
+  airDefense: { kind: "airDefense", label: "远程防空", cue: "四轴长底盘配四联装粗大竖起发射筒与高耸亮色相控阵雷达", parts: ["四轴重卡底盘", "驾驶室", "四联发射筒", "相控阵雷达板"], airborne: false, screenPx: 25, minWorld: 11 },
+  artillery: { kind: "artillery", label: "火炮", cue: "后置大方炮塔与车尾驻锄，长炮管高角度扬起并带亮色炮口制退器", parts: ["车体与驻锄", "后置炮塔", "扬起的炮管与制退器"], airborne: false, screenPx: 25, minWorld: 11 },
   tacticalMissile: { kind: "tacticalMissile", label: "战术导弹车", cue: "四轴长底盘，车尾架起一枚带锥形弹头的大型亮色导弹", parts: ["长底盘", "四轴轮组", "驾驶室", "起竖架", "弹道导弹"], airborne: false, screenPx: 26, minWorld: 12.5 },
   helicopter: { kind: "helicopter", label: "直升机", cue: "亮色交叉桨叶压在尖头机身上，后拖细尾梁", parts: ["机身", "尾梁与尾翼", "交叉旋翼"], airborne: true, screenPx: 27, minWorld: 16 },
   jet: { kind: "jet", label: "固定翼", cue: "后掠三角翼与尖机身组成箭头，带一片垂尾", parts: ["机身", "三角翼", "垂尾"], airborne: true, screenPx: 29, minWorld: 18 },
+  stealthJet: { kind: "stealthJet", label: "隐身战机", cue: "切角菱形隐身翼与折线机身，机尾外倾 V 形双垂尾与亮色座舱", parts: ["折线机身", "菱形隐身翼", "外倾 V 形双垂尾", "座舱"], airborne: true, screenPx: 29, minWorld: 18 },
   atgmCarrier: { kind: "atgmCarrier", label: "反坦克车", cue: "低矮轻车顶上一根短支柱，架着一对朝前的亮色长发射筒", parts: ["轻车体", "支柱", "双联发射筒"], airborne: false, screenPx: 19, minWorld: 6.5 },
-  mlrs: { kind: "mlrs", label: "火箭炮", cue: "驾驶室后方斜举一只窄长的发射箱，前端压过驾驶室，箱口一面发亮", parts: ["底盘", "驾驶室", "发射箱", "亮色箱口"], airborne: false, screenPx: 23, minWorld: 10 },
-  mortar: { kind: "mortar", label: "迫击炮", cue: "方箱车体中部竖起一根粗短的亮色炮管，仰角约 60°", parts: ["车体", "炮座", "粗短炮管"], airborne: false, screenPx: 20, minWorld: 7 },
-  shorad: { kind: "shorad", label: "近程防空", cue: "炮塔两侧各有一只上扬的亮色发射箱，顶部有雷达板和光学瞄具", parts: ["车体与首上装甲", "炮塔与横轴", "发射箱 ×2", "雷达板", "光学瞄具"], airborne: false, screenPx: 22, minWorld: 8.5 },
-  attackHeli: { kind: "attackHeli", label: "武装直升机", cue: "窄长机身伸出一对短翼，翼下挂两只亮色武器吊舱", parts: ["窄机身", "尾梁与尾翼", "交叉旋翼", "短翼", "武器吊舱 ×2"], airborne: true, screenPx: 27, minWorld: 16 },
+  mlrs: { kind: "mlrs", label: "火箭炮", cue: "驾驶室后方斜举宽发射箱，箱口亮面朝前上方", parts: ["底盘", "驾驶室", "宽发射箱", "亮色蜂巢箱口"], airborne: false, screenPx: 23, minWorld: 10 },
+  mortar: { kind: "mortar", label: "迫击炮", cue: "方箱车体中部竖起一根粗短的亮色迫击炮管，仰角约 62°", parts: ["车体", "炮座", "粗迫击炮管与亮口环"], airborne: false, screenPx: 20, minWorld: 7 },
+  shorad: { kind: "shorad", label: "近程防空", cue: "紧凑炮塔两侧外伸亮色发射箱，顶置亮雷达板与前伸双机炮", parts: ["车体与首上装甲", "炮塔与横轴", "发射箱 ×2", "亮雷达板", "双联机炮与瞄具"], airborne: false, screenPx: 21, minWorld: 8.5 },
+  attackHeli: { kind: "attackHeli", label: "武装直升机", cue: "窄长机身配亮色机鼻光电炮塔，短翼外缘挂两只高亮武器吊舱", parts: ["窄机身", "尾梁与尾翼", "交叉旋翼", "短翼", "高亮吊舱 ×2", "机鼻光电炮塔"], airborne: true, screenPx: 27, minWorld: 16 },
   heavyTransportHeli: { kind: "heavyTransportHeli", label: "重型直升机", cue: "长方形货舱上方，机首和机尾各有一副交叉旋翼", parts: ["重型货舱", "前后桨塔", "前旋翼", "后旋翼"], airborne: true, screenPx: 31, minWorld: 24 },
+  tiltrotor: { kind: "tiltrotor", label: "倾转旋翼机", cue: "高直机翼左右翼尖各带一副并列旋翼，配 H 形双垂尾", parts: ["货舱机身", "高直机翼", "左右翼尖短舱与旋翼", "H 形尾翼"], airborne: true, screenPx: 29, minWorld: 20 },
   attackJet: { kind: "attackJet", label: "攻击机", cue: "宽厚的梯形机翼下挂亮色武器，平尾两端各有一片垂尾", parts: ["机身", "梯形机翼", "翼下挂架", "平尾", "双垂尾"], airborne: true, screenPx: 29, minWorld: 18 },
   transportPlane: { kind: "transportPlane", label: "运输机", cue: "宽大的货舱、高翼下四个亮色发动机和高 T 形尾翼", parts: ["货舱机身", "上单翼", "发动机 ×4", "垂尾", "高置平尾"], airborne: true, screenPx: 34, minWorld: 34 },
   bomber: { kind: "bomber", label: "轰炸机", cue: "长机身配大展弦比后掠翼，翼下四个亮色发动机短舱", parts: ["机身", "后掠翼", "发动机短舱 ×4", "垂尾"], airborne: true, screenPx: 34, minWorld: 34 },
+  flyingWing: { kind: "flyingWing", label: "飞翼轰炸机", cue: "无垂尾大后掠飞翼配锯齿状后缘与机背亮色进气口", parts: ["飞翼主体", "锯齿翼梢", "背置隐身进气口与座舱"], airborne: true, screenPx: 34, minWorld: 32 },
   reconFoot: { kind: "reconFoot", label: "侦察（徒步）", cue: "两名侦察兵前后错开，领队举着亮色双筒望远镜", parts: ["领队", "僚员", "双筒望远镜"], airborne: false, screenPx: 16, minWorld: 5 },
   reconTank: { kind: "reconTank", label: "侦察（坦克）", cue: "坦克的车体与长炮管，炮塔上加一根顶着亮色镜筒的桅杆", parts: ["车体", "履带侧裙", "带尾舱的炮塔", "炮管与制退器", "桅杆", "双目镜筒"], airborne: false, screenPx: 24, minWorld: 10 },
   reconIfv: { kind: "reconIfv", label: "侦察（步战）", cue: "步战的高车体、小炮塔和短炮，车顶立一根带亮色镜筒的桅杆", parts: ["车体与首上装甲", "小炮塔", "短炮", "光学瞄具", "桅杆", "双目镜筒"], airborne: false, screenPx: 21, minWorld: 8.5 },
@@ -82,8 +85,8 @@ export const unitModelKinds: ModelKind[] = [
   "infantry", "assaultInfantry", "reconFoot", "sniperTeam", "manpadsTeam", "atgmTeam", "specOps",
   "tank", "reconTank", "ifv", "reconIfv", "atgmCarrier", "recon", "transport", "supply",
   "artillery", "mlrs", "mortar", "tacticalMissile", "airDefense", "shorad",
-  "helicopter", "attackHeli", "heavyTransportHeli", "rotorDrone",
-  "jet", "attackJet", "bomber", "transportPlane", "drone",
+  "helicopter", "attackHeli", "heavyTransportHeli", "tiltrotor", "rotorDrone",
+  "jet", "stealthJet", "attackJet", "bomber", "flyingWing", "transportPlane", "drone",
   "other",
 ];
 export const projectileModelKinds = ["missile", "bomb", "indirect", "rocket", "shell"] as const;
@@ -137,13 +140,6 @@ function lozenge(w: number, h: number, frontZ: number, backZ: number) {
     [[0, 0, frontZ], [0, 0, backZ], [-w / 2, 0, 0], [w / 2, 0, 0], [0, h / 2, 0], [0, -h / 2, 0]],
     [[0, 3, 4], [0, 4, 2], [0, 2, 5], [0, 5, 3], [1, 4, 3], [1, 2, 4], [1, 5, 2], [1, 3, 5]],
   );
-}
-
-/** 方截面导弹：弹体加四棱锥弹头，沿 +Z，从 z = 0 起。 */
-function missile(width: number, length: number, tip: number) {
-  const body = box(width, width, length).translate(0, -width / 2, length / 2);
-  const head = new ConeGeometry(width / Math.SQRT2, tip, 4).rotateY(Math.PI / 4).rotateX(Math.PI / 2).translate(0, 0, length + tip / 2);
-  return mergeGeometries([flat(body), flat(head)]);
 }
 
 function flat(g: BufferGeometry) {
@@ -206,41 +202,54 @@ function partsOf(kind: ModelKind): Part[] {
       // 桅杆立在炮塔后部偏右，俯视时不挡炮管
       return [...tankParts(), ...periscope(0.1, 0.33, -0.18, 0.24)];
     case "ifv":
-      return [...ifvParts(), p(box(0.07, 0.08, 0.22).translate(0.15, 0.29, -0.03), 0.45)];
+      return [...ifvParts(), p(box(0.09, 0.10, 0.26).translate(0.16, 0.30, -0.02), 0.62)];
     case "reconIfv":
       return [...ifvParts(), ...periscope(0.15, 0.28, -0.12, 0.26)];
     case "transport":
       return [
         truckChassis(),
         truckCab(),
-        p(front([[-0.25, 0.12], [0.25, 0.12], [0.25, 0.33], [0.16, 0.42], [-0.16, 0.42], [-0.25, 0.33]], 0.6).translate(0, 0, -0.17), 0.12),
+        p(front([[-0.25, 0.12], [0.25, 0.12], [0.25, 0.33], [0.16, 0.42], [-0.16, 0.42], [-0.25, 0.33]], 0.6).translate(0, 0, -0.17), 0.08),
       ];
     case "supply":
       return [
         truckChassis(),
         truckCab(),
-        p(box(0.44, 0.18, 0.29).translate(0, 0.12, -0.32), 0.38),
-        p(box(0.44, 0.18, 0.29).translate(0, 0.12, -0.01), 0.38),
-        p(box(0.38, 0.16, 0.3).rotateY(0.2).translate(0, 0.3, -0.17), 0.5),
+        p(box(0.45, 0.17, 0.26).translate(0, 0.12, -0.35), 0.42),
+        p(box(0.45, 0.17, 0.26).translate(0, 0.12, -0.05), 0.42),
+        p(box(0.36, 0.17, 0.32).rotateY(0.16).translate(0, 0.29, -0.20), 0.65),
       ];
     case "airDefense": {
-      const pair = mergeGeometries([0.09, -0.09].map(x => missile(0.07, 0.46, 0.11).rotateX(-0.84).translate(x, 0.3, -0.24)));
+      // 重型远程防空（S-400 / S-300 / Patriot）：4 轴长重卡 TEL + 2×2 四联装粗大竖起发射筒 + 高耸亮色相控阵雷达板
+      const wheels = mergeGeometries([-0.48, -0.19, 0.12, 0.42].map(z =>
+        flat(box(0.56, 0.14, 0.16).translate(0, 0, z))));
+      const quadTubes = mergeGeometries([
+        [-0.12, 0.0], [0.12, 0.0], [-0.12, -0.14], [0.12, -0.14],
+      ].map(([x, dz]) => flat(tube(0.058, 0, 0.62, 6)).rotateX(-1.25).translate(x, 0.24, -0.38 + dz)));
       return [
-        p(side([[-0.48, 0], [0.4, 0], [0.5, 0.11], [0.38, 0.19], [-0.48, 0.19]], 0.58)),
-        p(box(0.36, 0.08, 0.36).translate(0, 0.19, -0.12)),
-        p(pair, 0.55),
-        p(box(0.26, 0.17, 0.03).rotateX(-0.26).translate(0, 0.19, -0.42), 0.2),
+        p(mergeGeometries([flat(box(0.48, 0.12, 1.26).translate(0, 0.11, 0)), wheels]), -0.26),
+        p(side([[0.28, 0.23], [0.60, 0.23], [0.60, 0.36], [0.51, 0.44], [0.28, 0.44]], 0.50)),
+        p(quadTubes, 0.68),
+        p(mergeGeometries([
+          flat(box(0.07, 0.22, 0.07).translate(0, 0.23, 0.16)),
+          flat(box(0.38, 0.20, 0.045).rotateX(-0.22).translate(0, 0.45, 0.16)),
+        ]), 0.48),
       ];
     }
     case "artillery": {
       const barrel = mergeGeometries([
-        flat(box(0.07, 0.07, 0.82).translate(0, -0.035, 0.41)),
-        flat(box(0.11, 0.11, 0.07).translate(0, -0.055, 0.8)),
+        flat(box(0.075, 0.075, 0.86).translate(0, -0.0375, 0.43)),
+        flat(box(0.12, 0.12, 0.085).translate(0, -0.06, 0.84)),
       ]);
+      const spades = mergeGeometries([-0.22, 0.22].map(x =>
+        flat(box(0.11, 0.13, 0.08).rotateX(0.35).translate(x, 0.05, -0.53))));
       return [
-        p(side([[-0.5, 0], [0.4, 0], [0.5, 0.11], [0.38, 0.19], [-0.5, 0.19]], 0.62)),
-        p(box(0.52, 0.22, 0.5).translate(0, 0.19, -0.2), 0.06),
-        p(barrel.rotateX(-0.38).translate(0, 0.32, 0.03), 0.18),
+        p(mergeGeometries([
+          flat(side([[-0.5, 0], [0.4, 0], [0.5, 0.11], [0.38, 0.19], [-0.5, 0.19]], 0.62)),
+          spades,
+        ])),
+        p(box(0.52, 0.23, 0.48).translate(0, 0.19, -0.24), 0.06),
+        p(barrel.rotateX(-0.52).translate(0, 0.34, -0.01), 0.42),
       ];
     }
     case "atgmCarrier": {
@@ -253,14 +262,13 @@ function partsOf(kind: ModelKind): Part[] {
       ];
     }
     case "mlrs": {
-      // 发射箱比底盘窄，以车尾为轴扬起约 31°，前端压过驾驶室后部：和补给车满宽、平放的货箱分开。
-      // 箱口面朝前上方，斜视时最亮
-      const raise = (g: BufferGeometry) => g.rotateX(-0.55).translate(0, 0.14, -0.44);
+      // 发射箱加宽并斜举 35°，高亮蜂巢箱口朝前上方，俯视与补给车一眼区分
+      const raise = (g: BufferGeometry) => g.rotateX(-0.62).translate(0, 0.15, -0.45);
       return [
         truckChassis(),
         truckCab(),
-        p(raise(box(0.3, 0.18, 0.74).translate(0, 0, 0.37)), 0.22),
-        p(raise(box(0.34, 0.22, 0.035).translate(0, -0.02, 0.7575)), 0.72),
+        p(raise(box(0.38, 0.20, 0.74).translate(0, 0, 0.37)), 0.32),
+        p(raise(box(0.40, 0.24, 0.04).translate(0, -0.02, 0.76)), 0.80),
       ];
     }
     case "tacticalMissile": {
@@ -276,27 +284,33 @@ function partsOf(kind: ModelKind): Part[] {
         p(ballistic, 0.72),
       ];
     }
-    case "mortar":
+    case "mortar": {
+      const barrel = mergeGeometries([
+        tube(0.085, 0, 0.45, 6),
+        tube(0.105, 0.41, 0.46, 6),
+      ]);
       return [
         p(side([[-0.46, 0], [0.36, 0], [0.48, 0.11], [0.34, 0.25], [-0.46, 0.25]], 0.54)),
         p(box(0.3, 0.06, 0.3).translate(0, 0.25, -0.1), 0.06),
-        p(tube(0.07, 0, 0.44).rotateX(-1.08).translate(0, 0.29, -0.16), 0.5),
+        p(barrel.rotateX(-1.09).translate(0, 0.29, -0.16), 0.65),
       ];
+    }
     case "shorad": {
-      // 发射箱装在穿过炮塔的横轴两端，伸到车体外侧：俯视时是一对“耳朵”，和远程防空并排斜立的两枚导弹分开
-      const pods = mergeGeometries([0.27, -0.27].map(x => flat(box(0.09, 0.13, 0.26).translate(0, -0.065, 0).rotateX(-0.42).translate(x, 0.29, -0.04))));
+      // 近程防空（Pantsir / Tor / M-SHORAD）：紧凑炮塔 + 两侧外伸导弹耳箱 + 高亮顶雷达 + 前伸双联机炮
+      const pods = mergeGeometries([0.28, -0.28].map(x => flat(box(0.10, 0.14, 0.28).translate(0, -0.07, 0).rotateX(-0.42).translate(x, 0.30, -0.04))));
+      const guns = mergeGeometries([0.08, -0.08].map(x => flat(box(0.032, 0.032, 0.30).rotateX(-0.22).translate(x, 0.29, 0.24))));
       return [
         p(side([[-0.48, 0], [0.36, 0], [0.5, 0.1], [0.25, 0.22], [-0.48, 0.22]], 0.58)),
-        p(mergeGeometries([flat(box(0.3, 0.14, 0.3).translate(0, 0.2, -0.06)), flat(box(0.5, 0.04, 0.05).translate(0, 0.27, -0.04))]), 0.04),
-        p(pods, 0.55),
-        p(box(0.24, 0.12, 0.025).rotateX(-0.3).translate(0, 0.34, -0.2)),
-        p(box(0.105, 0.055, 0.085).translate(0, 0.34, 0.06), 0.48),
+        p(mergeGeometries([flat(box(0.3, 0.14, 0.3).translate(0, 0.2, -0.06)), flat(box(0.54, 0.04, 0.05).translate(0, 0.27, -0.04))]), 0.04),
+        p(pods, 0.58),
+        p(box(0.28, 0.13, 0.03).rotateX(-0.3).translate(0, 0.36, -0.20), 0.50),
+        p(mergeGeometries([guns, flat(box(0.105, 0.055, 0.085).translate(0, 0.34, 0.06))]), 0.42),
       ];
     }
     case "recon":
       return [p(side([[-0.42, 0], [0.32, 0], [0.46, 0.1], [0.26, 0.2], [-0.42, 0.2]], 0.46)), ...periscope(0, 0.2, -0.2, 0.42)];
     case "infantry":
-      return [p(figure(0, 0.16, 1.1), 0.12), p(figure(-0.17, -0.12, 1)), p(figure(0.17, -0.12, 1))];
+      return [p(figure(0, 0.16, 1.1), 0.28), p(figure(-0.17, -0.12, 1), 0.06), p(figure(0.17, -0.12, 1), 0.06)];
     case "assaultInfantry":
       return [
         p(figure(0.045, 0.31, 1.05, { armed: false }), 0.12),
@@ -359,15 +373,16 @@ function partsOf(kind: ModelKind): Part[] {
       ];
     }
     case "attackHeli": {
-      // 识别部件是短翼下的吊舱，旋翼不再提亮；机身比直升机窄一半
+      // 窄机身配高亮翼尖武器吊舱（俯视外露不被短翼遮挡）与机鼻光电炮塔
       const rotor = mergeGeometries([Math.PI / 4, -Math.PI / 4].map(a => flat(box(1.0, 0.02, 0.08).rotateY(a).translate(0, 0.12, -0.02))));
-      const pods = mergeGeometries([0.23, -0.23].map(x => flat(box(0.075, 0.075, 0.22).translate(x, -0.13, 0.02))));
+      const pods = mergeGeometries([0.26, -0.26].map(x => flat(box(0.085, 0.08, 0.28).translate(x, -0.07, 0.04))));
       return [
         p(lozenge(0.16, 0.24, 0.46, -0.22)),
         p(side([[-0.18, -0.05], [-0.62, -0.01], [-0.68, 0.14], [-0.6, 0.14], [-0.57, 0.03], [-0.18, 0.03]], 0.05), -0.05),
-        p(rotor, 0.08),
-        p(box(0.52, 0.025, 0.1).translate(0, -0.05, 0.01)),
-        p(pods, 0.55),
+        p(rotor, 0.10),
+        p(box(0.56, 0.025, 0.11).translate(0, -0.04, 0.01)),
+        p(pods, 0.72),
+        p(box(0.08, 0.08, 0.14).translate(0, -0.06, 0.44), 0.55),
       ];
     }
     case "heavyTransportHeli": {
@@ -384,6 +399,25 @@ function partsOf(kind: ModelKind): Part[] {
         p(pylons, -0.06),
         p(rotor(0.37, 0.224, Math.PI / 4), 0.31),
         p(rotor(-0.41, 0.287, Math.PI / 8), 0.31),
+      ];
+    }
+    case "tiltrotor": {
+      // V-22 鱼鹰：高直机翼 + 左右翼尖短舱并列双旋翼（与 CH-47 前后双旋翼一目了然区分）+ H 形双垂尾
+      const sideRotor = (x: number, phase: number) =>
+        mergeGeometries([phase, phase + Math.PI / 2].map(a =>
+          flat(box(0.56, 0.02, 0.055).rotateY(a).translate(x, 0.15, 0.06))));
+      const nacelles = mergeGeometries([-0.46, 0.46].map(x =>
+        flat(box(0.11, 0.12, 0.24).translate(x, 0.05, 0.06))));
+      const hTail = mergeGeometries([
+        flat(box(0.38, 0.025, 0.12).translate(0, 0.04, -0.46)),
+        ...[-0.18, 0.18].map(x => flat(side([[-0.53, 0], [-0.36, 0.02], [-0.46, 0.17], [-0.54, 0.17]], 0.026).translate(x, 0.02, 0))),
+      ]);
+      return [
+        p(side([[-0.50, -0.05], [-0.34, -0.11], [0.34, -0.11], [0.48, -0.03],
+          [0.43, 0.07], [0.30, 0.11], [-0.48, 0.09]], 0.22)),
+        p(box(0.92, 0.038, 0.14).translate(0, 0.08, 0.04), 0.08),
+        p(mergeGeometries([nacelles, sideRotor(-0.46, Math.PI / 4), sideRotor(0.46, Math.PI / 8)]), 0.42),
+        p(hTail, 0.12),
       ];
     }
     case "attackJet": {
@@ -426,12 +460,42 @@ function partsOf(kind: ModelKind): Part[] {
         p(side([[-0.6, 0], [-0.4, 0], [-0.5, 0.2], [-0.6, 0.2]], 0.02)),
       ];
     }
+    case "flyingWing": {
+      // B-2 Spirit 无垂尾大飞翼：大折角锯齿状后缘 + 背置隐身进气道与座舱微高光
+      const intakes = mergeGeometries([-0.14, 0.14].map(x =>
+        flat(box(0.08, 0.038, 0.18).translate(x, 0.032, 0.02))));
+      return [
+        p(plan([
+          [0, 0.34], [0.66, -0.14], [0.58, -0.24], [0.34, -0.10],
+          [0.18, -0.22], [0, -0.10], [-0.18, -0.22], [-0.34, -0.10],
+          [-0.58, -0.24], [-0.66, -0.14],
+        ], 0.044).translate(0, -0.022, 0), 0.06),
+        p(lozenge(0.22, 0.09, 0.30, -0.12).translate(0, 0.015, 0.02), 0.16),
+        p(mergeGeometries([intakes, flat(lozenge(0.10, 0.055, 0.24, 0.06).translate(0, 0.04, 0.02))]), 0.48),
+      ];
+    }
     case "jet":
       return [
         p(lozenge(0.13, 0.11, 0.62, -0.5)),
         p(plan([[0, 0.26], [0.5, -0.22], [0.44, -0.3], [0, -0.2], [-0.44, -0.3], [-0.5, -0.22]], 0.025).translate(0, -0.02, 0), 0.08),
         p(side([[-0.5, 0], [-0.28, 0], [-0.42, 0.22], [-0.52, 0.22]], 0.022).translate(0, 0.03, 0), 0.22),
       ];
+    case "stealthJet": {
+      // 五代隐身战机（F-22 / F-35 / Su-57 / F-117）：宽菱形切角翼 + 折线宽机身 + 外倾 V 形双垂尾 + 亮色座舱
+      const vTails = mergeGeometries([
+        flat(side([[-0.50, 0], [-0.28, 0], [-0.42, 0.19], [-0.52, 0.19]], 0.022).rotateZ(-0.48).translate(0.10, 0.02, 0)),
+        flat(side([[-0.50, 0], [-0.28, 0], [-0.42, 0.19], [-0.52, 0.19]], 0.022).rotateZ(0.48).translate(-0.10, 0.02, 0)),
+      ]);
+      return [
+        p(lozenge(0.20, 0.10, 0.60, -0.50)),
+        p(plan([
+          [0, 0.30], [0.48, -0.06], [0.42, -0.20], [0.22, -0.24], [0.30, -0.38], [0.16, -0.46],
+          [0, -0.38], [-0.16, -0.46], [-0.30, -0.38], [-0.22, -0.24], [-0.42, -0.20], [-0.48, -0.06],
+        ], 0.028).translate(0, -0.015, 0), 0.10),
+        p(vTails, 0.45),
+        p(lozenge(0.09, 0.07, 0.32, 0.06).translate(0, 0.045, 0.02), 0.60),
+      ];
+    }
     case "drone": {
       // 平直的大展弦比机翼与 V 形尾翼：和固定翼的后掠三角翼一眼分开
       const tail = mergeGeometries([0.62, Math.PI - 0.62].map(a => flat(box(0.22, 0.014, 0.1).translate(0.11, 0, 0).rotateZ(a).translate(0, 0.01, -0.42))));

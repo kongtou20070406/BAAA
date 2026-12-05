@@ -222,6 +222,7 @@ uniform float uTint;
 uniform vec4 uBounds;
 uniform vec3 uBackground;
 uniform float uShadowStrength;
+uniform float uBuildingDetail;
 varying vec3 vNormal;
 varying vec4 vGarrison;
 varying float vLocalY;
@@ -239,25 +240,26 @@ void main() {
   }
   vec3 n = normalize(vNormal);
   float isRoof = smoothstep(0.55, 0.9, n.y);
-  // 按建筑实例中心哈希出细微且连贯的混凝土/灰泥/暖灰材质色差，消除相邻街区千篇一律的纯灰块感
+  float detailAmt = uBuildingDetail * uShadowStrength;
+  // 按建筑实例中心哈希出细微且连贯的混凝土/灰泥/暖灰材质色差（仅在写实简报模式启用，简略简报保持纯体块）
   vec2 bKey = floor(vBldgOrigin * 0.5 + 0.5);
   float h1 = bldgHash(bKey);
   float h2 = bldgHash(bKey + vec2(37.2, 91.7));
   vec3 wallTone = mix(vec3(0.90, 0.93, 0.98), vec3(1.09, 1.04, 0.95), h1) * mix(0.93, 1.07, h2);
   vec3 roofTone = mix(vec3(0.86, 0.89, 0.93), vec3(1.06, 1.02, 0.97), h2);
-  vec3 base = mix(uSide * mix(vec3(1.0), wallTone, 0.85 * uShadowStrength), uRoof * mix(vec3(1.0), roofTone, 0.85 * uShadowStrength), isRoof);
-  // 双色方向光+冷天光环境漫射，让建筑迎光面与背光面拉开清晰立体层次
+  vec3 base = mix(uSide * mix(vec3(1.0), wallTone, 0.85 * detailAmt), uRoof * mix(vec3(1.0), roofTone, 0.85 * detailAmt), isRoof);
+  // 双色方向光+冷天光环境漫射：简略简报克制柔和，写实简报拉开迎背光层次
   float sunDot = max(dot(n, uLightDir), 0.0);
   vec3 hemi = mix(vec3(0.62, 0.75, 0.94), vec3(1.18, 1.11, 1.00), sunDot);
-  vec3 color = lit(base, n) * mix(vec3(1.0), hemi, 0.78 * uShadowStrength);
+  vec3 color = lit(base, n) * mix(vec3(1.0), hemi, mix(0.32, 0.78, uBuildingDetail) * uShadowStrength);
 
-  // 建筑立面：fwidth 抗锯齿多层窗格开间与混凝土楼板挑檐（近景利落、远景自动融合零摩尔纹）
+  // 建筑立面：fwidth 抗锯齿多层窗格开间与混凝土楼板挑檐（仅写实简报模式开启，简略简报保持利落体块）
   float storyY = vLocalY / 3.35;
   float wallU = abs(n.x) > abs(n.z) ? vWorldXZ.y : vWorldXZ.x;
   float bayX = wallU / 3.45;
   float fwY = max(fwidth(storyY), 0.02);
   float fwX = max(fwidth(bayX), 0.02);
-  float wallMask = (1.0 - isRoof) * smoothstep(1.3, 2.5, vLocalY) * uShadowStrength;
+  float wallMask = (1.0 - isRoof) * smoothstep(1.3, 2.5, vLocalY) * detailAmt;
   float storyFade = 1.0 - smoothstep(0.16, 0.50, fwY);
   float bayFade = 1.0 - smoothstep(0.16, 0.50, fwX);
   float fy = fract(storyY);
@@ -273,32 +275,33 @@ void main() {
   color += vec3(0.03, 0.05, 0.07) * winMask * (0.35 + 0.65 * sunDot);
   color *= 1.0 + 0.06 * slabLedge * (0.4 + 0.6 * sunDot);
   // 墙面垂直预制板接缝（极轻）
-  float seam = (1.0 - smoothstep(0.02, 0.06 + fwX, min(fx, 1.0 - fx))) * bayFade * (1.0 - isRoof) * uShadowStrength;
+  float seam = (1.0 - smoothstep(0.02, 0.06 + fwX, min(fx, 1.0 - fx))) * bayFade * (1.0 - isRoof) * detailAmt;
   color *= 1.0 - 0.05 * seam;
 
-  // 屋顶写实细节：微暗沥青/碎石中心 + 混凝土女儿墙亮边 + 屋顶空调箱/管道微块（fwidth 抗锯齿）
+  // 屋顶细节：写实简报呈现焦油缝与 HVAC；简略简报仅保留克制的顶缘高光
   if (isRoof > 0.01) {
-    vec2 roofCell = vWorldXZ / 4.8;
-    float fwR = max(max(fwidth(roofCell.x), fwidth(roofCell.y)), 0.02);
-    float roofFade = (1.0 - smoothstep(0.14, 0.48, fwR)) * isRoof * uShadowStrength;
-    vec2 rf = fract(roofCell);
-    float tarSeam = (1.0 - smoothstep(0.03, 0.09 + fwR, min(min(rf.x, 1.0 - rf.x), min(rf.y, 1.0 - rf.y))));
-    float cellH = bldgHash(floor(roofCell) + bKey * 0.31);
-    float hvacBox = step(0.84, cellH)
-      * smoothstep(0.18, 0.26 + fwR, rf.x) * (1.0 - smoothstep(0.70, 0.78 + fwR, rf.x))
-      * smoothstep(0.22, 0.30 + fwR, rf.y) * (1.0 - smoothstep(0.68, 0.76 + fwR, rf.y));
-    // 屋顶整体比女儿墙略深，保留焦油碎石质感；HVAC 设备箱微亮，棱线微高光
-    color *= 1.0 - (0.09 * isRoof + 0.06 * tarSeam * roofFade) * uShadowStrength;
-    color *= 1.0 + 0.11 * hvacBox * roofFade;
+    if (detailAmt > 0.01) {
+      vec2 roofCell = vWorldXZ / 4.8;
+      float fwR = max(max(fwidth(roofCell.x), fwidth(roofCell.y)), 0.02);
+      float roofFade = (1.0 - smoothstep(0.14, 0.48, fwR)) * isRoof * detailAmt;
+      vec2 rf = fract(roofCell);
+      float tarSeam = (1.0 - smoothstep(0.03, 0.09 + fwR, min(min(rf.x, 1.0 - rf.x), min(rf.y, 1.0 - rf.y))));
+      float cellH = bldgHash(floor(roofCell) + bKey * 0.31);
+      float hvacBox = step(0.84, cellH)
+        * smoothstep(0.18, 0.26 + fwR, rf.x) * (1.0 - smoothstep(0.70, 0.78 + fwR, rf.x))
+        * smoothstep(0.22, 0.30 + fwR, rf.y) * (1.0 - smoothstep(0.68, 0.76 + fwR, rf.y));
+      color *= 1.0 - (0.09 * isRoof + 0.06 * tarSeam * roofFade) * detailAmt;
+      color *= 1.0 + 0.11 * hvacBox * roofFade;
+    }
     float roofEdge = smoothstep(0.04, 0.28, length(fwidth(vNormal))) * isRoof * uShadowStrength;
-    color += uRoof * (0.14 * roofEdge + 0.10 * isRoof * smoothstep(3.0, 14.0, vLocalY) * uShadowStrength);
+    color += uRoof * (mix(0.11, 0.14, uBuildingDetail) * roofEdge + mix(0.05, 0.10, uBuildingDetail) * isRoof * smoothstep(3.0, 14.0, vLocalY) * uShadowStrength);
   }
   // 有步兵驻守：墙面向玩家色染一层，屋顶更亮，远看也能认出是哪一方占着；亮度与全息单位的填充相当
   vec3 held = lit(vGarrison.rgb, n) * mix(0.95, 1.25, isRoof);
   color = mix(color, held, vGarrison.a * uTint);
   // 底部接触阴影（Contact AO）增强建筑接地感
-  color *= mix(0.74, 1.0, smoothstep(0.0, 5.0, vLocalY));
-  color *= mix(1.0 - 0.26 * uShadowStrength, 1.0, smoothstep(0.0, 9.0, vLocalY));
+  color *= mix(mix(0.84, 0.74, uBuildingDetail), 1.0, smoothstep(0.0, 5.0, vLocalY));
+  color *= mix(1.0 - mix(0.12, 0.26, uBuildingDetail) * uShadowStrength, 1.0, smoothstep(0.0, 9.0, vLocalY));
   if (bSize.x > 1.0 && bSize.y > 1.0) {
     vec2 q = min(vWorldXZ - uBounds.xy, uBounds.zw - vWorldXZ) / max(bSize.x, bSize.y);
     float edge = smoothstep(0.0, 0.015, min(q.x, q.y));
@@ -327,6 +330,7 @@ export function buildingMaterial(
       uBounds: { value: bounds ? [bounds.xmin, bounds.zmin, bounds.xmax, bounds.zmax] : [0, 0, 0, 0] },
       uBackground: { value: new Color(theme.background) },
       uShadowStrength: { value: 1 },
+      uBuildingDetail: { value: theme.style?.buildingDetail ?? 0 },
     },
     vertexShader: buildingVertex,
     fragmentShader: buildingFragment,
@@ -345,6 +349,7 @@ export function buildingMaterial(
       m.uniforms.uRoof.value.set(t.buildings.roof);
       m.uniforms.uTint.value = t.garrison.tint;
       m.uniforms.uBackground.value.set(t.background);
+      m.uniforms.uBuildingDetail.value = t.style?.buildingDetail ?? 0;
     },
   };
 }
@@ -421,6 +426,13 @@ uniform float uHasDetail;
 uniform float uShadowStrength;
 uniform float uShowGrid;
 uniform float uShowContours;
+uniform float uRealism;
+uniform float uReliefGain;
+uniform float uAoDepth;
+uniform float uShadowDepth;
+uniform float uCoverBlend;
+uniform float uGridAlpha;
+uniform float uContourAlpha;
 varying vec3 vWorld;
 varying vec2 vUv;
 varying float vOrtho;
@@ -440,7 +452,7 @@ void main() {
   float tone = mix(lum, 0.32 + 0.35 * lum, uHasCover);
   vec3 color = mix(uLow, uHigh, pow(clamp(tone, 0.0, 1.0), uGamma));
   if (uColorMix > 0.0) {
-    vec3 natural = mix(vec3(lum), tex, 0.72) * 0.62;
+    vec3 natural = mix(vec3(lum), tex, 0.80) * 0.78;
     color = mix(color, natural, uColorMix);
   }
   #ifdef ROAD_SURFACE
@@ -474,11 +486,12 @@ void main() {
       float sheen = (0.18 * specular + 0.08 * fresnel) * uWaterSpec * smoothstep(0.1, 1.0, cover.b);
       color += vec3(0.45, 0.68, 0.88) * sheen;
     }
-    color = mix(color, uBuilt, cover.a * 0.6);
+    float coverScale = uCoverBlend / 0.72;
+    color = mix(color, uBuilt, clamp(cover.a * 0.60 * coverScale, 0.0, 0.85));
     #ifdef ROAD_SURFACE
-    color = mix(color, uRoad, 0.75);
+    color = mix(color, uRoad, clamp(0.75 * coverScale, 0.35, 0.85));
     #else
-    color = mix(color, uRoad, cover.g * 0.75);
+    color = mix(color, uRoad, clamp(cover.g * 0.75 * coverScale, 0.0, 0.85));
     #endif
     // 林冠是一层高 uCanopy 米的薄板：沿视线从冠顶高度往下找第一处林地。
     // 超低俯仰角时平滑收敛水平偏移，防止五层采样拉成锯齿切片。
@@ -501,10 +514,10 @@ void main() {
     }
     color = color * (1.0 - veil) + ink;
   }
-  // 7.5m 底图微浮雕法线（从卫星/地形底图提取田埂、壕沟、台地与山脊细纹，无条件采样避开 mipmap 接缝，水面屏蔽）
+  // 7.5m 底图微浮雕法线（仅在写实简报模式启用，简略简报保持光滑利落无颗粒噪声）
   float landWeight = 1.0 - smoothstep(0.15, 0.65, waterMask);
   float mapStep = 1.0 / 1024.0;
-  float mapFade = (1.0 - smoothstep(0.002, 0.009, max(fwidth(vUv.x), fwidth(vUv.y)))) * landWeight;
+  float mapFade = (1.0 - smoothstep(0.002, 0.009, max(fwidth(vUv.x), fwidth(vUv.y)))) * landWeight * uRealism;
   float lumX = dot(texture2D(uMap, vUv + vec2(mapStep, 0.0)).rgb, vec3(0.28, 0.56, 0.16));
   float lumZ = dot(texture2D(uMap, vUv + vec2(0.0, mapStep)).rgb, vec3(0.28, 0.56, 0.16));
   microGrad += clamp(vec2(lum - lumX, lum - lumZ) * 2.2, vec2(-0.35), vec2(0.35)) * mapFade;
@@ -524,10 +537,10 @@ void main() {
     bakedAo = det.b;
     bakedShadow = det.a;
   }
-  // 坡面程序化地质冲沟/岩层微法线（适配真实 1× 物理坡度，fwidth 抗锯齿零闪烁，水面与平地保持丝滑）
+  // 坡面程序化地质冲沟/岩层微法线（仅写实简报启用，fwidth 抗锯齿零闪烁，水面与平地保持丝滑）
   float slopeSteep = smoothstep(0.025, 0.16, length(smoothN.xz)) * landWeight;
   float grainCoord = (vWorld.x * 0.042 + vWorld.z * 0.031);
-  float grainFade = (1.0 - smoothstep(0.14, 0.45, fwidth(grainCoord))) * slopeSteep * uShadowStrength;
+  float grainFade = (1.0 - smoothstep(0.14, 0.45, fwidth(grainCoord))) * slopeSteep * uShadowStrength * uRealism;
   if (grainFade > 0.01) {
     vec2 p1 = vWorld.xz * 0.038;
     vec2 p2 = vWorld.xz * 0.095 + vec2(4.7, 2.3);
@@ -535,42 +548,45 @@ void main() {
     vec2 g2 = vec2(cos(p2.x * 1.1 - p2.y * 0.7), sin(p2.y * 1.2 + p2.x * 0.6)) * 0.09;
     microGrad += (g1 + g2) * grainFade;
   }
-  // 真实 1× 地形靠光影法线雕出清晰丘陵与河谷，绝不拉高山体几何变形
-  vec3 slopeN = normalize(vec3(smoothN.x * 4.40 + microGrad.x * (0.68 + 0.32 * uShadowStrength), smoothN.y, smoothN.z * 4.40 + microGrad.y * (0.68 + 0.32 * uShadowStrength)));
+  // 严格 1.0× 原图物理高程：靠法线增益与光照区分两套简报主题，绝不夸大山体几何
+  float microGain = mix(0.32, 0.68 + 0.32 * uShadowStrength, uRealism);
+  vec3 slopeN = normalize(vec3(smoothN.x * uReliefGain + microGrad.x * microGain, smoothN.y, smoothN.z * uReliefGain + microGrad.y * microGain));
   vec3 reliefSun = normalize(vec3(-0.62, 0.38, 0.66));
   vec3 reliefRim = normalize(vec3(0.58, 0.34, -0.74));
   float shade = max(dot(slopeN, reliefSun), 0.0);
   float rimFill = max(dot(slopeN, reliefRim), 0.0);
-  // 瑞士制图双色雕塑山体着色：暖日光迎坡 + 冷青天光背坡反光，保留背阴坡面纹理而不死黑
+  // 暖日光迎坡 + 冷青天光背坡反光（写实简报更鲜明，简略简报保持冷静暗海蓝基调）
   vec3 sunTint = mix(vec3(0.78, 0.89, 1.05), vec3(1.14, 1.08, 0.95), shade);
-  float reliefAmp = max(uRelief, 0.56);
-  color *= (1.0 - reliefAmp * 0.56 + reliefAmp * 1.02 * shade + reliefAmp * 0.14 * rimFill) * mix(vec3(1.0), sunTint, 0.54 * uShadowStrength);
-  // 山脊微高光 + 谷地/街区接触 AO + 13 点方向软阴影
-  float ridgeHighlight = smoothstep(0.84, 0.99, bakedAo) * slopeSteep * 0.10 * uShadowStrength;
-  float aoFactor = mix(1.0, mix(0.46, 1.10, bakedAo), uShadowStrength);
-  float shFactor = mix(1.0, mix(0.52, 1.0, bakedShadow), uShadowStrength);
+  float reliefAmp = max(uRelief, 0.46);
+  color *= (1.0 - reliefAmp * 0.52 + reliefAmp * 0.96 * shade + reliefAmp * 0.14 * rimFill) * mix(vec3(1.0), sunTint, mix(0.24, 0.56, uRealism) * uShadowStrength);
+  // 山脊微高光 + 谷地/街区接触 AO + 13 点方向软阴影（按主题深度精确分离）
+  float ridgeHighlight = smoothstep(0.84, 0.99, bakedAo) * slopeSteep * 0.10 * uShadowStrength * uRealism;
+  float aoFactor = mix(1.0, mix(1.0 - 0.56 * uAoDepth, 1.0 + 0.10 * uAoDepth, bakedAo), uShadowStrength);
+  float shFactor = mix(1.0, mix(1.0 - 0.54 * uShadowDepth, 1.0, bakedShadow), uShadowStrength);
   color = color * (aoFactor * shFactor) + vec3(0.08, 0.09, 0.10) * ridgeHighlight;
-  // 聚焦可玩核心高程带（p5..p95）的冷谷暖岭梯度，在真实 1× 高度下仍清晰拉开河谷与高地层次
+  // 聚焦可玩核心高程带（p5..p95）的高程层次梯度
   float elevRange = max(uElevationSpan.y - uElevationSpan.x, 8.0);
   float elevNorm = clamp((vWorld.y - uElevationSpan.x) / elevRange, 0.0, 1.0);
-  vec3 elevTint = mix(vec3(0.80, 0.84, 0.90), vec3(1.20, 1.19, 1.14), smoothstep(0.0, 1.0, elevNorm));
-  color *= mix(vec3(mix(0.84, 1.18, elevNorm)), elevTint, 0.65 * uShadowStrength);
-  // 两级坐标网格（受选项菜单开关控制）
-  if (uShowGrid > 0.5) {
+  vec3 elevTint = mix(vec3(0.82, 0.86, 0.92), vec3(1.18, 1.17, 1.12), smoothstep(0.0, 1.0, elevNorm));
+  color *= mix(vec3(mix(0.88, 1.14, elevNorm)), elevTint, mix(0.32, 0.65, uRealism) * uShadowStrength);
+  // 两级坐标网格（受选项菜单与主题不透明度控制）
+  if (uShowGrid > 0.5 && uGridAlpha > 0.005) {
     vec2 minor = vWorld.xz / uGridSpacing, major = minor / 4.0;
     float minorLine = max(line(minor.x, 1.0), line(minor.y, 1.0));
     float majorLine = max(line(major.x, 1.0), line(major.y, 1.0));
     float minorFade = 1.0 - smoothstep(0.02, 0.045, fwidth(minor.x));
     float majorFade = 1.0 - smoothstep(0.03, 0.09, fwidth(major.x));
-    color = mix(color, uGrid, max(minorLine * 0.36 * minorFade, majorLine * 0.42 * mix(0.55, 1.0, majorFade)));
+    float gScale = uGridAlpha / 0.36;
+    color = mix(color, uGrid, clamp(max(minorLine * 0.36 * minorFade, majorLine * 0.44 * mix(0.55, 1.0, majorFade)) * gScale, 0.0, 0.65));
   }
-  // 主/辅两级等高线（按地形起伏倍率等比缩放，始终对应真实 ~12-15m 高差，绝不出现密集水平斑马纹）
-  if (uShowContours > 0.5) {
+  // 主/辅两级等高线（受选项菜单与主题不透明度控制）
+  if (uShowContours > 0.5 && uContourAlpha > 0.005) {
     float altMajor = vWorld.y / max(uContourInterval * uContourScale, 1.0);
     float altMinor = altMajor * 2.0;
     float majorContour = line(altMajor, 1.05) * smoothstep(0.014, 0.16, fwidth(altMajor)) * (1.0 - smoothstep(0.50, 1.05, fwidth(altMajor)));
     float minorContour = line(altMinor, 0.80) * smoothstep(0.018, 0.14, fwidth(altMinor)) * (1.0 - smoothstep(0.30, 0.68, fwidth(altMinor))) * 0.36;
-    color = mix(color, uContour, clamp(max(majorContour * 0.56, minorContour), 0.0, 0.68));
+    float cScale = uContourAlpha / 0.56;
+    color = mix(color, uContour, clamp(max(majorContour * 0.56, minorContour) * cScale, 0.0, 0.68));
   }
   // 透视模式下远景轻度冷色空气透视，拉开纵深层次
   if (vOrtho < 0.5) {
@@ -629,6 +645,13 @@ export function terrainMaterial(
       uShadowStrength: { value: 1 },
       uShowGrid: { value: 1 },
       uShowContours: { value: 1 },
+      uRealism: { value: 0 },
+      uReliefGain: { value: 2.4 },
+      uAoDepth: { value: 0.45 },
+      uShadowDepth: { value: 0.28 },
+      uCoverBlend: { value: 0.72 },
+      uGridAlpha: { value: 0.34 },
+      uContourAlpha: { value: 0.52 },
     },
     vertexShader: terrainVertex,
     fragmentShader: terrainFragment,
@@ -653,6 +676,13 @@ export function terrainMaterial(
     u.uCanopy.value = t.terrain.canopy;
     u.uCanopyAlpha.value = t.terrain.canopyAlpha;
     u.uCanopyWallAlpha.value = t.terrain.canopyWallAlpha;
+    u.uRealism.value = t.style?.realism ?? 0;
+    u.uReliefGain.value = t.style?.reliefGain ?? 2.4;
+    u.uAoDepth.value = t.style?.aoDepth ?? 0.45;
+    u.uShadowDepth.value = t.style?.shadowDepth ?? 0.28;
+    u.uCoverBlend.value = t.style?.coverBlend ?? 0.72;
+    u.uGridAlpha.value = t.style?.gridAlpha ?? 0.34;
+    u.uContourAlpha.value = t.style?.contourAlpha ?? 0.52;
   };
   setTheme(theme);
   return {

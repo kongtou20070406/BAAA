@@ -8,8 +8,8 @@ import type { UnitClass } from "../shared/bindings/UnitClass";
 export type UnitVariant =
   | "reconFoot" | "assaultInfantry" | "sniperTeam" | "manpadsTeam" | "atgmTeam" | "specOps"
   | "reconTank" | "reconIfv" | "atgmCarrier" | "mlrs" | "mortar" | "tacticalMissile" | "shorad"
-  | "rotorDrone" | "attackHeli" | "heavyTransportHeli"
-  | "drone" | "attackJet" | "bomber" | "transportPlane";
+  | "rotorDrone" | "attackHeli" | "heavyTransportHeli" | "tiltrotor"
+  | "drone" | "stealthJet" | "attackJet" | "bomber" | "flyingWing" | "transportPlane";
 
 /** 单位表的 Type 字段。 */
 export const UnitType = { Foot: 2, Vehicle: 4, Rotary: 8, FixedWing: 16, Ship: 32 } as const;
@@ -54,11 +54,22 @@ const UNIT_MODEL_OVERRIDES: Readonly<Record<number, UnitClass | UnitVariant>> = 
   391: "ifv", // AAVP MICLIC
   // 105mm 炮塔机动炮（非反坦克导弹车）
   24: "tank", // Stryker MGS
+  // 倾转旋翼机（左右翼尖并列双旋翼 + H 形尾翼，与前后双旋翼 CH-47 区分）
+  80: "tiltrotor", // MV-22B Osprey
+  259: "tiltrotor", // CV-22B Osprey
   // 轻/中型特种运输直升机（单旋翼，非双旋翼重型 CH-47 / Mi-26）
   79: "helicopter", // MH-6 Little Bird
   260: "helicopter", // MH-60X Silent Hawk
   262: "helicopter", // MH-60M SOAR
   273: "helicopter", // Ka-29
+  // 五代隐身战机与隐身攻击机（切角菱形翼 + 外倾 V 形双垂尾）
+  44: "stealthJet", // Su-57
+  294: "stealthJet", // F-35A
+  295: "stealthJet", // F-35B
+  297: "stealthJet", // F-22 Raptor
+  298: "stealthJet", // F-117 Nighthawk
+  // 无尾飞翼战略隐身轰炸机（锯齿后缘大飞翼，与常规四发长机身轰炸机区分）
+  299: "flyingWing", // B-2 Spirit
   // 四发螺旋桨炮艇机（C-130 机体，非双垂尾 A-10）
   301: "transportPlane", // AC-130
 };

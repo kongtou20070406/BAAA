@@ -60,21 +60,34 @@ test('strict 1.0x native elevation transform never exaggerates terrain height', 
   for (const y of samples) assert.equal(relief.mapY(y), y);
 });
 
-test('Briefing signature themes (briefing, satellite) and thermal skin theme are all defined', () => {
+test('Briefing signature themes (briefing, satellite) and thermal skin theme are all defined and decoupled', () => {
   const ids = replayThemes.map(t => t.id);
   assert.deepEqual(ids, ['briefing', 'satellite', 'thermal']);
   assert.equal(briefingTheme.id, 'briefing');
   assert.equal(satelliteTheme.id, 'satellite');
   assert.equal(thermalTheme.id, 'thermal');
   assert.ok((satelliteTheme.terrain.colorMix ?? 0) > 0.5);
+  assert.equal(briefingTheme.style?.realism, 0);
+  assert.equal(briefingTheme.style?.buildingDetail, 0);
+  assert.equal(satelliteTheme.style?.realism, 1);
+  assert.equal(satelliteTheme.style?.buildingDetail, 1);
+  assert.ok((satelliteTheme.style?.reliefGain ?? 0) > (briefingTheme.style?.reliefGain ?? 0));
+  assert.ok((briefingTheme.style?.gridAlpha ?? 0) > (satelliteTheme.style?.gridAlpha ?? 0));
+  // 统一太阳方位角：X<0, Z>0 对齐 terrain.ts 的 (-0.62, 0.66) 烘焙阴影方向
+  for (const t of [briefingTheme, satelliteTheme, thermalTheme]) {
+    assert.ok(t.light.dir[0] < 0 && t.light.dir[1] > 0 && t.light.dir[2] > 0, `${t.id} sun azimuth`);
+  }
 });
 
-test('31 normalized low-poly briefing unit models all build cleanly with positive scale', () => {
-  assert.equal(unitModelKinds.length, 31);
+test('34 normalized low-poly briefing unit models all build cleanly with positive scale', () => {
+  assert.equal(unitModelKinds.length, 34);
   for (const kind of unitModelKinds) {
     const m = unitModel(kind);
     assert.ok(m.geometry.getAttribute('position').count > 0, kind);
     assert.ok(m.spec.minWorld > 0 && m.spec.screenPx > 0, kind);
+  }
+  for (const kind of ['tiltrotor', 'stealthJet', 'flyingWing']) {
+    assert.ok(unitModelKinds.includes(kind), `missing model ${kind}`);
   }
   assert.ok(NUCLEAR_SECONDS >= 5);
 });

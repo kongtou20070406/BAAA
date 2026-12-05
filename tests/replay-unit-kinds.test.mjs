@@ -43,7 +43,7 @@ test('other-category vehicles borrow the closest vehicle shape by role', () => {
   assert.equal(modelKindOf('other', Ship, 0), 'other');
 });
 
-test('artillery, air defense, anti-tank, infantry, helicopters and aircraft split into 31 briefing silhouettes', () => {
+test('artillery, air defense, anti-tank, infantry, helicopters and aircraft split into 34 briefing silhouettes', () => {
   // 火炮：火箭炮、迫击炮、战术导弹车与自行榴弹炮
   assert.equal(modelKindOf('artillery', Vehicle, 130), 'mlrs');
   assert.equal(modelKindOf('artillery', Vehicle, 131), 'mortar');
@@ -113,6 +113,16 @@ test('unit-id overrides fix misclassified gun-mortars (2S40 Floks et al.), breac
     assert.equal(modelKindOf('helicopter', Rotary, 72, id), 'helicopter', `heli ${id}`);
   }
   assert.equal(modelKindOf('jet', FixedWing, 160, 301), 'transportPlane');
+  // 倾转旋翼机（MV-22B / CV-22B Osprey）
+  for (const id of [80, 259]) {
+    assert.equal(modelKindOf('helicopter', Rotary, 72, id), 'tiltrotor', `tiltrotor ${id}`);
+  }
+  // 隐身菱形战机（Su-57 / F-35A / F-35B / F-22 / F-117）
+  for (const id of [44, 294, 295, 297, 298]) {
+    assert.equal(modelKindOf('jet', FixedWing, 164, id), 'stealthJet', `stealthJet ${id}`);
+  }
+  // 飞翼隐身轰炸机（B-2 Spirit）
+  assert.equal(modelKindOf('jet', FixedWing, 162, 299), 'flyingWing');
 });
 
 test('replay controls use inline SVG play/pause icons instead of U+2161 Roman numeral II', async () => {

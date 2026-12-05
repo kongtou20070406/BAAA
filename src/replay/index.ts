@@ -20,7 +20,7 @@ export {
 } from "./scene";
 export { computePinchStep, MAX_TILT, MIN_TILT, perspectiveClipPlanes, ReplayStage, type Projection } from "./stage";
 export { computeReliefTransform, glbTerrain, heightfieldTerrain, type Bounds, type BuildingBox, type BuildingFootprint, type BuildingTemplate, type ReplayTerrain } from "./terrain";
-export { assignPlayerStyles, briefingTheme, playerLabels, replayThemes, satelliteTheme, thermalTheme, type PlayerStyle, type ReplayTheme } from "./theme";
+export { assignPlayerStyles, briefingTheme, playerLabels, replayThemes, satelliteTheme, thermalTheme, type PlayerStyle, type ReplayTheme, type ReplayThemeStyle } from "./theme";
 export { smoothTrack } from "./tracks";
 export { appendTrail, TrailLayer } from "./trails";
 export { isAirborneType, maxSpeedOf, modelKindOf, UnitType, type UnitVariant } from "./unit-kinds";

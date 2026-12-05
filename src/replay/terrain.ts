@@ -365,7 +365,7 @@ export function bakeTerrainDetailTexture(
 function buildTerrainSkirt(bounds: Bounds, n: number, samples: Float32Array, minVis: number, maxVis: number, theme: ReplayTheme) {
   const dx = (bounds.xmax - bounds.xmin) / n, dz = (bounds.zmax - bounds.zmin) / n;
   const fillPositions = (target: Float32Array, src: Float32Array, minV: number, maxV: number) => {
-    const drop = Math.max(70, (maxV - minV) * 0.42);
+    const drop = Math.max(28, (maxV - minV) * 0.22);
     const bottomY = minV - drop;
     const at = (i: number, j: number) => src[i + j * (n + 1)];
     let k = 0;
@@ -418,7 +418,7 @@ function buildTerrainSkirt(bounds: Bounds, n: number, samples: Float32Array, min
       uniform vec3 uBottom;
       varying float vTop;
       void main() {
-        vec3 col = mix(uBottom, uTop * 0.72, pow(vTop, 1.4));
+        vec3 col = mix(uBottom, uTop * 0.55, pow(vTop, 1.8));
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }`,

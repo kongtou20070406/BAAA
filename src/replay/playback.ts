@@ -13,6 +13,7 @@ import { flightAt, heading, lastBreak, lowerBound, sampleTrack, shotFlight, unit
 import type { ReplayTerrain } from "./terrain";
 import type { PlayerStyle, ReplayTheme } from "./theme";
 import { appendTrail, type TrailLayer } from "./trails";
+import { UnitType } from "./unit-kinds";
 import type { UnitLayer } from "./unit-layer";
 
 const nuclearAmmo = new Set<number>(bank.nuclear);
@@ -186,7 +187,7 @@ export class MatchPlayback {
         trailFloor = Math.max(u.born, lastBreak(u, t));
         trailAir = air;
         trailTerrain = terrain;
-        const seconds = u.model === "jet" || u.model === "bomber" ? theme.trail.jetSeconds : air ? theme.trail.airSeconds : theme.trail.groundSeconds;
+        const seconds = u.type === UnitType.FixedWing && u.model !== "drone" ? theme.trail.jetSeconds : air ? theme.trail.airSeconds : theme.trail.groundSeconds;
         const width = theme.trail.glowPx * wpp * (selected ? 1.45 : 1);
         const trailGain = theme.trail.gain * (1 - 0.35 * cover) * (fogHidden ? 0.16 : 1);
         appendTrail(this.layers.trails, unitAt, t, seconds, color, width, trailGain, 12, air ? 0 : 1.5 + 2 * wpp, size * theme.trail.head);

@@ -99,12 +99,15 @@ const FALLBACK_GROUND_OPTICS_WU: Record<string, number> = {
   drone: 1500,
   rotorDrone: 1100,
   jet: 700,
+  stealthJet: 700,
   attackJet: 800,
   bomber: 650,
+  flyingWing: 650,
   transportPlane: 600,
   attackHeli: 950,
   helicopter: 700,
   heavyTransportHeli: 700,
+  tiltrotor: 700,
   sniperTeam: 1200,
   reconFoot: 1100,
   recon: 1100,
@@ -174,7 +177,7 @@ export function unitVisionSpecs(unit: SceneUnit): {
     groundOptics,
     radarRange,
     selectedRadarRange,
-    fixedWingNonRecon: unit.model === "jet" || unit.model === "attackJet" || unit.model === "bomber" || unit.model === "transportPlane",
+    fixedWingNonRecon: unit.model === "jet" || unit.model === "stealthJet" || unit.model === "attackJet" || unit.model === "bomber" || unit.model === "flyingWing" || unit.model === "transportPlane",
   };
 }
 

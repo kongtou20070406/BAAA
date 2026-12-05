@@ -317,18 +317,22 @@ export function stressUnits(count: number): DemoUnit[] {
 export const lineupKinds: { model: ModelKind; kind: UnitClass }[] = [
   { model: "tank", kind: "tank" }, { model: "reconTank", kind: "recon" },
   { model: "ifv", kind: "ifv" }, { model: "reconIfv", kind: "recon" }, { model: "atgmCarrier", kind: "ifv" },
-  { model: "recon", kind: "recon" }, { model: "reconFoot", kind: "recon" },
-  { model: "infantry", kind: "infantry" }, { model: "other", kind: "other" },
-  { model: "transport", kind: "transport" }, { model: "supply", kind: "supply" },
-  { model: "artillery", kind: "artillery" }, { model: "mlrs", kind: "artillery" }, { model: "mortar", kind: "artillery" },
+  { model: "recon", kind: "recon" }, { model: "transport", kind: "transport" }, { model: "supply", kind: "supply" },
+  { model: "artillery", kind: "artillery" }, { model: "mlrs", kind: "artillery" }, { model: "mortar", kind: "artillery" }, { model: "tacticalMissile", kind: "artillery" },
   { model: "airDefense", kind: "airDefense" }, { model: "shorad", kind: "airDefense" },
-  { model: "helicopter", kind: "helicopter" }, { model: "attackHeli", kind: "helicopter" }, { model: "rotorDrone", kind: "recon" },
-  { model: "jet", kind: "jet" }, { model: "bomber", kind: "jet" }, { model: "drone", kind: "recon" },
+  { model: "helicopter", kind: "helicopter" }, { model: "attackHeli", kind: "helicopter" }, { model: "heavyTransportHeli", kind: "helicopter" }, { model: "tiltrotor", kind: "helicopter" }, { model: "rotorDrone", kind: "recon" },
+  { model: "jet", kind: "jet" }, { model: "stealthJet", kind: "jet" }, { model: "attackJet", kind: "jet" }, { model: "bomber", kind: "jet" }, { model: "flyingWing", kind: "jet" },
+  { model: "transportPlane", kind: "jet" }, { model: "drone", kind: "recon" },
+  { model: "infantry", kind: "infantry" }, { model: "assaultInfantry", kind: "infantry" }, { model: "reconFoot", kind: "recon" },
+  { model: "sniperTeam", kind: "recon" }, { model: "manpadsTeam", kind: "infantry" }, { model: "atgmTeam", kind: "infantry" }, { model: "specOps", kind: "infantry" }, { model: "other", kind: "other" },
 ];
-const LINEUP_COLUMNS = 11;
-/** 列阵的中心与间距（米）：放在 Delta 区西侧的空地上，十一列也不压到目标区的建筑。 */
-export const LINEUP = { cx: 2800, cz: 4700, spacing: 64 } as const;
-const lineupAltitude: Partial<Record<ModelKind, number>> = { helicopter: 40, attackHeli: 40, rotorDrone: 25, jet: 60, bomber: 70, drone: 60 };
+const LINEUP_COLUMNS = 12;
+/** 列阵的中心与间距（米）：放在 Delta 区西侧的空地上，三排十二列对比全部 34 种单位轮廓。 */
+export const LINEUP = { cx: 2800, cz: 4700, spacing: 56 } as const;
+const lineupAltitude: Partial<Record<ModelKind, number>> = {
+  helicopter: 40, attackHeli: 40, heavyTransportHeli: 44, tiltrotor: 44, rotorDrone: 25,
+  jet: 60, stealthJet: 62, attackJet: 56, bomber: 70, flyingWing: 72, transportPlane: 68, drone: 58,
+};
 
 /** 列阵里第 index 个模型、第 row 行（本机、队友、对手）的位置；labelRow 为 true 时给出该组名称标签的位置。 */
 export function lineupSlot(index: number, row: number, cx: number, cz: number, spacing: number, labelRow = false): [number, number] {

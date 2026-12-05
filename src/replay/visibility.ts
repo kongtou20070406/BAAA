@@ -79,12 +79,15 @@ const DEFAULT_OPTICS: Record<string, UnitOpticsSpec> = {
   airDefense: { ground: 700, lowAlt: 1600, highAlt: 2250, air: 2250, radarLowAlt: 2100, radarHighAlt: 4000 },
   shorad: { ground: 800, lowAlt: 1400, highAlt: 1600, air: 1600, radarLowAlt: 1850, radarHighAlt: 2600 },
   jet: { ground: 700, lowAlt: 1650, highAlt: 3600, air: 3600 },
+  stealthJet: { ground: 700, lowAlt: 1650, highAlt: 3600, air: 3600 },
   attackJet: { ground: 800, lowAlt: 1400, highAlt: 2500, air: 2500 },
   bomber: { ground: 650, lowAlt: 1300, highAlt: 2400, air: 2400 },
+  flyingWing: { ground: 650, lowAlt: 1300, highAlt: 2400, air: 2400 },
   transportPlane: { ground: 600, lowAlt: 1200, highAlt: 2200, air: 2200 },
   helicopter: { ground: 700, lowAlt: 1000, highAlt: 1000, air: 1000 },
   attackHeli: { ground: 950, lowAlt: 1300, highAlt: 1300, air: 1300 },
   heavyTransportHeli: { ground: 700, lowAlt: 1000, highAlt: 1000, air: 1000 },
+  tiltrotor: { ground: 700, lowAlt: 1000, highAlt: 1000, air: 1000 },
   infantry: { ground: 600, lowAlt: 900, highAlt: 900, air: 900 },
   assaultInfantry: { ground: 650, lowAlt: 900, highAlt: 900, air: 900 },
   manpadsTeam: { ground: 700, lowAlt: 1500, highAlt: 1600, air: 1600 },
@@ -128,9 +131,12 @@ const DEFAULT_STEALTH: Record<string, number> = {
   helicopter: 0.95,
   attackHeli: 0.95,
   heavyTransportHeli: 0.85,
+  tiltrotor: 0.9,
   jet: 0.85,
+  stealthJet: 1.75,
   attackJet: 0.85,
   bomber: 0.7,
+  flyingWing: 1.75,
   transportPlane: 0.65,
   other: 1.0,
 };
@@ -158,6 +164,7 @@ function isHeliUnit(u: SceneUnit): boolean {
     || u.model === "helicopter"
     || u.model === "attackHeli"
     || u.model === "heavyTransportHeli"
+    || u.model === "tiltrotor"
     || u.model === "rotorDrone";
 }
 

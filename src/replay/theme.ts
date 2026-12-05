@@ -4,11 +4,32 @@
 
 import type { ProjectileKind } from "./models";
 
+export interface ReplayThemeStyle {
+  /** 地表写实细节（7.5m 底图凹凸 + 坡面地质纹）权重：0 = 极简简报，1 = 3D 写实简报。 */
+  realism: number;
+  /** 建筑立面与屋面写实细节（混凝土色差、窗格、挑檐、焦油缝与 HVAC）：0 = 纯体块，1 = 写实建筑。 */
+  buildingDetail: number;
+  /** 1.0× 真实高程下的法线斜率增益（不改变任何顶点高度）。 */
+  reliefGain: number;
+  /** 地形与街区环境遮蔽（AO）深度。 */
+  aoDepth: number;
+  /** 方向性山体/建筑投影深度。 */
+  shadowDepth: number;
+  /** 地表分类盖色强度（道路/建成区；写实模式适当透出卫星标线与肌理）。 */
+  coverBlend: number;
+  /** 战术坐标网格不透明度。 */
+  gridAlpha: number;
+  /** 高程等高线不透明度。 */
+  contourAlpha: number;
+}
+
 export interface ReplayTheme {
   id: string;
   label: string;
   /** 画布底色，也是地图边缘渐隐的颜色。 */
   background: string;
+  /** 渲染风格参数（区分「简略简报」与「3D 写实简报」着色与建筑细节）。 */
+  style?: ReplayThemeStyle;
   terrain: {
     /** 底图亮度从暗到亮映射到这两色之间。 */
     low: string;
@@ -69,25 +90,37 @@ export interface ReplayTheme {
 export const briefingTheme: ReplayTheme = {
   id: "briefing",
   label: "简略简报",
-  background: "#09111b",
+  background: "#08101a",
+  style: {
+    realism: 0.0,
+    buildingDetail: 0.0,
+    reliefGain: 2.4,
+    aoDepth: 0.45,
+    shadowDepth: 0.28,
+    coverBlend: 0.72,
+    gridAlpha: 0.34,
+    contourAlpha: 0.52,
+  },
   terrain: {
-    low: "#0a1520",
-    high: "#3d556c",
-    gamma: 1.25,
-    relief: 0.55,
-    grid: "#2b4258",
+    low: "#0b1623",
+    high: "#324960",
+    gamma: 1.22,
+    relief: 0.48,
+    colorMix: 0,
+    waterSpec: 0.08,
+    grid: "#2e4860",
     gridSpacing: 250,
-    contour: "#33506a",
-    contourInterval: 15,
-    forest: "#123029",
-    road: "#3f5a73",
-    water: "#0a2442",
-    built: "#26394c",
+    contour: "#355570",
+    contourInterval: 20,
+    forest: "#102d26",
+    road: "#43617c",
+    water: "#09203a",
+    built: "#1c2e40",
     canopy: 9,
     canopyAlpha: 0.5,
     canopyWallAlpha: 0.7,
   },
-  buildings: { side: "#263849", roof: "#4a6279" },
+  buildings: { side: "#24374a", roof: "#4b6680" },
   garrison: { outlinePx: 2.2, tint: 0.62 },
   objective: { neutral: "#f2f6fa", alpha: "#5ea8ff", bravo: "#ff4040" },
   players: {
@@ -113,21 +146,32 @@ export const briefingTheme: ReplayTheme = {
   flash: "#ffcf8a",
   pulse: { ring: "#ffd9a8", core: "#ff8a3d" },
   select: { ring: "#ffffff", hover: "#dfe9f2" },
-  light: { dir: [-0.45, 0.82, 0.36], ambient: 0.34, diffuse: 0.6, sky: 0.16 },
+  // 水平方位 (-0.56, 0.55) 与 terrain.ts 烘焙方向 (-0.62, 0.66) 对齐，消除建筑受光面与地面投影错角
+  light: { dir: [-0.56, 0.62, 0.55], ambient: 0.34, diffuse: 0.6, sky: 0.16 },
 };
 
 export const satelliteTheme: ReplayTheme = {
   ...briefingTheme,
   id: "satellite",
   label: "3D 写实简报",
-  background: "#0b1014",
+  background: "#0b1116",
+  style: {
+    realism: 1.0,
+    buildingDetail: 1.0,
+    reliefGain: 3.8,
+    aoDepth: 0.82,
+    shadowDepth: 0.62,
+    coverBlend: 0.48,
+    gridAlpha: 0.16,
+    contourAlpha: 0.24,
+  },
   terrain: {
     ...briefingTheme.terrain,
-    low: "#1c241d", high: "#566064", gamma: 1.15, relief: 0.45,
-    colorMix: 0.78, waterSpec: 0.32, grid: "#323b40", contour: "#454d4c",
-    forest: "#1e3b24", road: "#4a535a", water: "#102a40", built: "#3a3d42",
+    low: "#1e2720", high: "#5c666a", gamma: 1.12, relief: 0.52,
+    colorMix: 0.86, waterSpec: 0.36, grid: "#3a454a", contour: "#4e5856", contourInterval: 15,
+    forest: "#1e3b24", road: "#4d565e", water: "#102c44", built: "#3a3e44",
   },
-  buildings: { side: "#53504a", roof: "#878077" },
+  buildings: { side: "#5a5750", roof: "#8d867c" },
   players: {
     self: "#48b7ff",
     transferred: "#87ddff",
@@ -143,6 +187,16 @@ export const thermalTheme: ReplayTheme = {
   id: "thermal",
   label: "热成像",
   background: "#0c0a12",
+  style: {
+    realism: 0.0,
+    buildingDetail: 0.15,
+    reliefGain: 2.4,
+    aoDepth: 0.45,
+    shadowDepth: 0.25,
+    coverBlend: 0.70,
+    gridAlpha: 0.30,
+    contourAlpha: 0.44,
+  },
   terrain: {
     ...briefingTheme.terrain,
     low: "#0d0b14", high: "#4a4757", gamma: 1.1, grid: "#2c2838", contour: "#3a3548",
