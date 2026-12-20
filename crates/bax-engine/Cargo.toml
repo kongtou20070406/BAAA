@@ -4,7 +4,7 @@ description = "BAX 的后台运行时：对局会话、玩家资料获取与状�
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 publish.workspace = true
 
 [dependencies]

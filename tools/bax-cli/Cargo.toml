@@ -4,7 +4,7 @@ description = "BAX 的开发与验证命令行：日志回放、接口探测、�
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 publish.workspace = true
 
 [[bin]]

@@ -4,7 +4,7 @@ description = "BAX 的领域模型与纯逻辑：对局生命周期、计时、�
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 publish.workspace = true
 
 [dependencies]

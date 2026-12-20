@@ -5,7 +5,7 @@ description = "BAAA 桌面应用：Tauri 外壳"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 publish.workspace = true
 
 [[bin]]

@@ -70,5 +70,5 @@ pwsh -File scripts/build.ps1 -Mode Installer # NSIS 安装包
 ## 致谢与许可边界
 
 - **上游致谢**：感谢 [JohnJinHM/BAX](https://github.com/JohnJinHM/BAX)（MIT）、[BA-ELO-Overlay](https://space.bilibili.com/501523106)（MIT）与 [BATrace](https://bot.batrace.top/) 社区为《断箭》工具生态打下的坚实基础。
-- **代码许可**：BAAA 原创与衍生代码采用 **MIT 许可**，完整保留上游 BAX 与 BA-ELO-Overlay 的版权声明，详见 [LICENSE](LICENSE)。
+- **代码许可**：BAAA 原创与新增代码采用 **MIT + NO CLAUDE License ([MITNC-1.0](LICENSE))**（`LicenseRef-MITNC-1.0`），上游 BAX 与 BA-ELO-Overlay 部分完整保留原 MIT 许可与版权声明，详见 [LICENSE](LICENSE)。
 - **资源权利边界**：字体（SIL OFL 1.1）、Mediabunny（MPL-2.0）、17 项实录音效（CC0 1.0 / 公有领域）以及《Broken Arrow》游戏衍生图标、地图与数据表（权利归 **Steel Balalaika / Slitherine** 所有，不属于 MIT 许可范围）的逐项来源与许可均详列于 [NOTICE.md](NOTICE.md)。
